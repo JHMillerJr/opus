@@ -38,6 +38,37 @@ HERN_COEFFS = np.array([
     ], dtype=np.float32).astype(np.float64)
 
 
+""" #> NFW + HERNQUIST PARAMS ========
+================================== """
+
+#> NFW: logmass, concentration, rhoc(z), delta --> radius (r_s), rho0 (= 4 rho_s, CSE normalization)
+def nfw_params(prof, rhoc, delta):
+    
+    #> declarations
+    c = prof['concentration']      # []
+    M = 10**prof['logmass']        # solMass (mdef halo mass)
+    
+    #> scale radius: r_s = r_delta / c
+    prof['radius'] = (1/c) * ((3. * M) / (delta * 4 * np.pi * rhoc))**(1./3.)   # kpc
+    
+    #> CSE normalization: rho0 = 4 rho_s
+    prof['rho0'] = 4 * (delta/3.) * (c**3.) / (np.log(1+c) - (c/(1+c))) * rhoc  # solMass/kpc^3
+    
+    return prof
+
+
+#> HERN: effrad (R_e) --> radius (r_b); logmass, r_b --> norm
+def hern_params(prof):
+    
+    #> scale radius: r_b = 0.551 R_e
+    prof['radius'] = prof['effrad'] * 0.551  # kpc
+    
+    #> CSE normalization (radius = r_b, NOT R_e!!)
+    prof['norm'] = (10**prof['logmass']) / (2.*np.pi*(prof['radius'])**3)  # solMass/kpc^3
+    
+    return prof
+
+
 """ #> CSE PROFILE ===================
 ================================== """
 
@@ -389,6 +420,432 @@ def shear_lpot(x, y, prof):
     return lpot # rad^2
 
 
+""" #> SUBHALO PARAMS ================
+================================== """
+
+#> TNFW subhalos (pyHalo): cone diameter [arcsec], logmass, concentration (mdef) --> log_m_host, c_host (200c)
+def subh_params(prof, df, ranges, mdef, cosmo):
+    
+    #> modules
+    import cosmology
+    import modules.error as error
+    
+    #>>># ADJUSTS PARAMS #<<<#
+    
+    #> declarations
+    coa_arcsec = prof['cone_opening_angle_arcsec'] # cone diameter [arcsec]
+    coa_ER     = prof['cone_opening_angle_ER']     # cone diameter [ER]
+    
+    #> lookup Einstein radius (only when drawing from priors)
+    if df is not None: ER = df['ER'] # arcsec
+    else:              ER = None
+    
+    #> neither set --> 3 ER
+    if coa_arcsec is None and coa_ER is None:
+        coa_ER = 3
+        error.highlight('Neither cone_opening_angle_arcsec nor _angle_ER is set, setting cone_opening_angle_ER = 3')
+    
+    #> cone diameter: cone_opening_angle_arcsec if set, otherwise cone_opening_angle_ER * ER
+    if coa_arcsec is None:
+        if ER is None: 
+            error.phrase('cone_opening_angle_ER needs the lookup ER (priors on), otherwise set cone_opening_angle_arcsec')
+        prof['cone_opening_angle_arcsec'] = coa_ER * ER # arcsec
+    
+    #> host halo mass & concentration in 200c (for pyHalo)
+    log_m_host, c_host = cosmology.change_mdef(prof['logmass'], 
+                                               prof['concentration'], 
+                                               ranges['zl'], 
+                                               mdef_in=mdef, 
+                                               mdef_out='200c', 
+                                               cosmo=cosmo)
+    prof['log_m_host'] = log_m_host # log10(solMass)
+    prof['c_host']     = c_host     # []
+    
+    
+    #>>># CALLS PYHALO #<<<#
+    
+    #> subhalos (tnfw arrays; pyHalo renders about (0, 0) --> shifted to the host's x0, y0)
+    tnfw = call_pyHalo(prof, ranges, cosmo) # tnfw params of every subhalo
+    tnfw['x0'] = tnfw['x0'] + prof['x0']    # arcsec
+    tnfw['y0'] = tnfw['y0'] + prof['y0']    # arcsec
+    
+    #> dropping subhalos w/ negligible bound mass (m_bound < 10^log_mbound_min; None = keep all)
+    if prof.get('log_mbound_min', None) is not None:
+        keep = tnfw['m_bound'] >= 10**prof['log_mbound_min']
+        for key in tnfw: tnfw[key] = tnfw[key][keep]
+        
+        
+    #>>># MASS SHEET #<<<#
+    
+    #> mass sheet (removes the kept subhalos' bound mass from the cone)
+    R_cone = 0.5 * prof['cone_opening_angle_arcsec'] / u.arc_rad * ranges['angDist'] # kpc
+    k0     = -np.sum(tnfw['m_bound']) / (ranges['sigCrit'] * np.pi * R_cone**2)      # []
+    
+    #> adding to ranges (one entry each, vectorized over subhalos)
+    ranges['tnfw'] = [tnfw]
+    ranges['ms']   = [{'x0': prof['x0'], 'y0': prof['y0'], 'k0': k0}]
+    
+    return prof
+
+
+#> calls pyHalo and converts output to tnfws & ms
+def call_pyHalo(prof, ranges, cosmo):
+    
+    #> imports
+    import cosmology
+    from pyHalo.PresetModels.cdm import CDM
+    
+    #> cosmology (same as colossus_cosmology: H0, Om0 from cosmo; Ob0, sigma8, ns from planck18)
+    ccosmo       = cosmology.colossus_cosmology(cosmo)
+    kwargs_cosmo = {'H0':     ccosmo.H0,     # km/s/Mpc
+                    'Om0':    ccosmo.Om0,
+                    'Ob0':    ccosmo.Ob0,
+                    'sigma8': ccosmo.sigma8,
+                    'ns':     ccosmo.ns}
+    
+    #> loading presets
+    subhalos = CDM(z_lens=ranges['zl'],                          # lens redshift
+                   z_source=ranges['zs'],                        # source redshift
+                   sigma_sub=prof['sigma_sub'],                  # amplitude of the SHMF at 10^8 solM [# of halos / kpc^2] (will triger automatic scaling from Gannon et al. 2025)
+                   log_mlow=prof['log_mlow'],                    # log base 10 of the minimum halo mass to render
+                   log_mhigh=prof['log_mhigh'],                  # log base 10 of the maximum halo mass to render
+                   concentration_model_subhalos=prof['concentration_model_subhalos'], # lens plane subhalo concentration model (Gannon 2025 uses DIEMERJOYCE19)
+                   truncation_model_subhalos=prof['truncation_model_subhalos'],       # lens plane truncation model (default is TRUNCATION_GALACTICUS_ZINFALL)
+                   infall_redshift_model='HYBRID_INFALL',        # redshift infall model
+                   subhalo_spatial_distribution=prof['subhalo_spatial_distribution'], # 'UNIFORM' (uniform in projection out to cone_opening_angle_arcsec / 2) or 'PROJECTED_NFW' (cored NFW w/ r_tidal)
+                   shmf_log_slope=prof['shmf_log_slope'],        # slope of the SHMF
+                   cone_opening_angle_arcsec=prof['cone_opening_angle_arcsec'], # diameter of the cone to generate subhalos in
+                   log_m_host=prof['log_m_host'],                # log10(M) solMass of the host halo
+                   r_tidal=prof['r_tidal'],                      # the core radius of the host halo in units of the host halo scale radius. Subhalos are distributed in 3D with a cored NFW profile with this core radius
+                   LOS_normalization=0.0,                        # =0 to remove LOS subhalos
+                   geometry_type='DOUBLE_CONE',                  # string that specifies the geometry of the rendering volume; options include DOUBLE_CONE, CONE, CYLINDER
+                   kwargs_cosmo=kwargs_cosmo,                    # sets cosmology
+                   host_scaling_factor=0.55,                     # k1 in F_b(M_h, z) !!! THIS IS THE UNEVOLVED !!!
+                   redshift_scaling_factor=0.37,                 # k2 in F_b(M_h, z) !!! THIS IS THE UNEVOLVED !!!
+                   c_host=prof['c_host'],                        # manually set host halo concentration
+                   galaxy_model='GNFW',                          # the profile of massive line-of-sight galaxies; either SIS or GNFW
+                   halo_mass_profile= 'TNFW')                    # sets the subhalo mass profile for field halos and subhalos
+
+    return pyHalo_to_tnfw(subhalos)
+
+
+#> tnfw profile (opus format) of every subhalo: arrays over subhalos
+def pyHalo_to_tnfw(subhalos):
+    
+    #> subhalos only (main lens plane)
+    subs = [h for h in subhalos.halos if h.is_subhalo]
+    
+    #> physical params (sets r_t + f_t before reading rho_s)
+    phys  = [h.params_physical for h in subs]
+    rho_s = np.array([p['rhos'] for p in phys])        # solMass/kpc^3 (x f_t)
+    rs    = np.array([p['rs'] for p in phys])          # kpc
+    rt    = np.array([p['r_trunc_kpc'] for p in phys]) # kpc
+    
+    #> collecting
+    return {'x0':       np.array([h.x for h in subs]),            # arcsec (about the cone centre)
+            'y0':       np.array([h.y for h in subs]),            # arcsec
+            'rs':       rs,                                       # kpc
+            'rt':       rt,                                       # kpc
+            'm0':       4 * np.pi * rho_s * rs**3,                # solMass (M0 = 4 pi f_t rho_s r_s^3)
+            'm_infall': np.array([h.mass for h in subs]),         # solMass (m200c at z_infall)
+            'z_infall': np.array([h.z_infall for h in subs]),     # []
+            'c200':     np.array([h.c for h in subs]),            # c200c at z_infall []
+            'f_t':      np.array([h.rescale_norm for h in subs]), # []
+            'm_bound':  np.array([h.bound_mass for h in subs])}   # solMass (inside c r_s)
+
+
+
+""" #> TNFW ==========================
+================================== """
+
+#> TNFW param --> (M, 1, ...) (M = number of subhalos), so it broadcasts against the points
+def tnfw_param(prof, key, default, x):
+    return np.reshape(prof.get(key, default), (-1,) + (1,) * np.ndim(x))
+
+
+#> TNFW subhalos in chunks of ~max_elem / (number of points) subhalos (cache-sized arrays)
+#  few points (i.e., images): all subhalos at once; large grids: ~1 subhalo at a time
+def tnfw_chunks(prof, x, max_elem=20000):
+    n    = np.size(prof['x0'])                   # number of subhalos
+    size = max(1, int(max_elem // np.size(x)))   # subhalos per chunk
+    for i in range(0, n, size):
+        chunk = {}
+        for key in ['x0', 'y0', 'rs', 'rt', 'm0']: chunk[key] = np.atleast_1d(prof[key])[i:i+size]
+        yield chunk
+
+
+#> TNFW initialization (vectorized: params (M, 1, ...) x points --> (M, ...))
+def tnfw_frame(x, y, prof, angDist):
+    
+    #> unpacking kwargs
+    x0  = tnfw_param(prof, 'x0', 0.0, x)      # arcsec
+    y0  = tnfw_param(prof, 'y0', 0.0, x)      # arcsec
+    rt  = tnfw_param(prof, 'rt', 1.0, x)      # kpc
+    rs  = tnfw_param(prof, 'rs', 1.0, x)      # kpc
+    M0  = tnfw_param(prof, 'm0', 0.0, x)      # solM
+    
+    #> normalizing (kpc --> arcsec)
+    theta_s = rs * u.arc_rad / angDist
+    
+    #> shifting points
+    Xr = (x - x0) / theta_s                   # []
+    Yr = (y - y0) / theta_s                   # []
+    u_ = np.maximum(Xr**2 + Yr**2, 1e-12)     # []
+    
+    #> declarations
+    tau = rt / rs
+    ru  = np.sqrt(u_)
+    
+    return u_, ru, tau, rs, M0
+
+
+#> function F(x) from 2008 Baltz (eq. A.5)
+#  f(1) = 1; for x<1, F(x) > 0
+def tnfw_F(x):
+    
+    #> declarations
+    x  = np.asarray(x, dtype=float)
+    lo = np.minimum(x, 1 - 1e-12)   # x < 1 branch
+    hi = np.maximum(x, 1 + 1e-12)   # x > 1 branch
+    
+    #> both branches
+    f = np.where(x < 1, np.arccosh(1/lo) / np.sqrt(1 - lo**2), # x < 1, F(x) > 0
+                        np.arccos(1/hi)  / np.sqrt(hi**2 - 1)) # x > 1
+    
+    #> near x = 1: series (F(1) = 1)
+    e = x - 1
+    return np.where(np.abs(e) < 1e-3, 1 - (2/3)*e + (7/15)*e**2, f)
+
+#> function L(x) from 2008 Baltz (eq. A.6)
+def tnfw_L(x, tau):
+    return np.log( x / (np.sqrt(tau**2 + x**2) + tau) )
+
+#> arccos^2(1/x), continued to arccosh
+def tnfw_acos2(x):
+    lo = np.minimum(x, 1.0) # x < 1
+    hi = np.maximum(x, 1.0) # x > 1
+    return np.where(x < 1, -np.arccosh(1/lo)**2, np.arccos(1/hi)**2)
+
+
+#> TNFW: mass projected (08 Baltz, Eq. A.11)
+#  in A.11: u=x^2, ru=x
+def tnfw_mproj(x, y, prof, angDist):
+    
+    #> tnfw frame
+    u_, ru, tau, rs, M0 = tnfw_frame(x, y, prof, angDist)
+    
+    #> declarations
+    pi     = np.pi
+    tau2   = tau**2
+    tau2m1 = tau2 - 1
+    
+    #> initializing mproj(x) (M, ...)
+    mproj = np.zeros_like(u_, dtype=np.float64)
+    
+    #> calculating mproj
+    mproj += (tau2 + 1 + 2*(u_-1)) * tnfw_F(ru) + (tau*pi)
+    mproj += (tau2m1 * np.log(tau)) + np.sqrt(tau2 + u_)*(-pi + (tau2m1 * tnfw_L(ru, tau) / tau))
+    mproj *= (M0 * tau2) / (tau2 + 1)**2
+    
+    return mproj, u_ # solMas, []
+
+
+#> TNFW: Sigma(x) (08 Baltz, Eq. A.8)
+#  in A.8: ru=x
+def tnfw_sigma(x, y, prof, angDist):
+    
+    #> tnfw frame
+    u_, ru, tau, rs, M0 = tnfw_frame(x, y, prof, angDist)
+    
+    #> declarations
+    F        = tnfw_F(ru)
+    L        = tnfw_L(ru, tau)
+    pi       = np.pi
+    tau2     = tau**2
+    tau2p1   = tau2 + 1
+    rtau2pu = np.sqrt(tau2 + u_)
+    
+    #> initializing sigma(x) (M, ...)
+    sigma = np.zeros_like(u_, dtype=np.float64)
+    
+    #> (1 - F) / (u - 1), with its series near x = 1 (limit 1/3)
+    e    = ru - 1
+    near = np.abs(e) < 1e-3
+    G    = np.where(near, 1/3 - 0.4*e + (13/35)*e**2, (1 - F) / np.where(near, 1.0, u_ - 1))
+    
+    #> calculating sigma
+    sigma += tau2p1 * G + 2*F
+    sigma += - (pi / rtau2pu) + (tau2 - 1) * L / (tau * rtau2pu)
+    sigma *= (M0 * tau2) / (rs**2 * 2 * pi * tau2p1**2)
+    
+    return sigma, u_ # solMass/kpc^2, []
+    
+
+#> TNFW: deflection angles
+def tnfw_alpha(x, y, prof, angDist, sigCrit):
+    
+    #> unpacking kwargs (M, 1, ...)
+    x0 = tnfw_param(prof, 'x0', 0.0, x)  # arcsec
+    y0 = tnfw_param(prof, 'y0', 0.0, x)  # arcsec
+    rs = tnfw_param(prof, 'rs', 1.0, x)  # kpc
+
+    #> getting projected mass
+    mproj, u_ = tnfw_mproj(x, y, prof, angDist)    # solMas, []
+    
+    #> mean convergence (kappa bar)
+    kbar = mproj / (np.pi * sigCrit * rs**2 * u_)  # []
+    
+    #>>># DEFLECT #<<<#
+    
+    #> calculating deflection angles!
+    gx = kbar * (x - x0)      # arcsec
+    gy = kbar * (y - y0)      # arcsec
+    
+    return gx.sum(axis=0), gy.sum(axis=0) # arcsec (summed over subhalos)
+
+
+#> TNFW: deflection angles + jacobian
+def tnfw_alpha_jac(x, y, prof, angDist, sigCrit):
+    
+    #> unpacking kwargs (M, 1, ...)
+    x0 = tnfw_param(prof, 'x0', 0.0, x)  # arcsec
+    y0 = tnfw_param(prof, 'y0', 0.0, x)  # arcsec
+    rs = tnfw_param(prof, 'rs', 1.0, x)  # kpc
+    
+    #> getting projected mass
+    mproj, u_ = tnfw_mproj(x, y, prof, angDist)    # solMas, []
+    
+    #> getting surface mass density
+    sigma, u_ = tnfw_sigma(x, y, prof, angDist)    # solMas/kpc^2, []
+    
+    #> kappa
+    kappa = sigma / sigCrit
+    
+    #> mean convergence inside each point
+    kbar = mproj / (np.pi * sigCrit * rs**2 * u_)  # []
+    
+    #> gamma
+    gamma = kbar - kappa
+    
+    #>>># DEFLECT + JACOBIAN #<<<#
+    
+    #> offsets from the subhalo centre
+    dx = x - x0                                    # arcsec
+    dy = y - y0                                    # arcsec
+    r2 = np.maximum(dx*dx + dy*dy, 1e-30)          # arcsec^2
+    
+    #> calculating deflection angles!
+    gx = kbar * dx          # arcsec
+    gy = kbar * dy          # arcsec
+    
+    #> calculating jacobian!
+    gxx = kbar - (2 * gamma * dx**2 / r2)
+    gyy = kbar - (2 * gamma * dy**2 / r2)
+    gxy =      - (2 * gamma * dx*dy / r2)
+    
+    #> summed over subhalos
+    gx  = gx.sum(axis=0)  # arcsec
+    gy  = gy.sum(axis=0)  # arcsec
+    gxx = gxx.sum(axis=0) # []
+    gxy = gxy.sum(axis=0) # []
+    gyy = gyy.sum(axis=0) # []
+    
+    return gx, gy, gxx, gxy, gxy, gyy # arcsec, arcsec, [], [], [], []
+
+
+#> TNFW: lens potential
+def tnfw_lpot(x, y, prof, angDist, sigCrit):
+    
+    #> tnfw frame
+    u_, ru, tau, rs, M0 = tnfw_frame(x, y, prof, angDist)
+    
+    #> declarations
+    pi     = np.pi
+    tau2   = tau**2
+    ttau   = 2*tau
+    tau2m1 = (tau2 - 1)
+    lntau  = np.log(tau)
+    rtau2u = np.sqrt(tau2 + u_)
+    Lru    = tnfw_L(ru, tau)
+    
+    #> initializing lpot (M, ...)
+    lpot = np.zeros_like(u_, dtype=np.float64)
+    
+    #> calculating lpot!
+    lpot += (2*tau2*pi) * (tau - rtau2u + tau*np.log(tau + rtau2u))
+    lpot += (2 * tau2m1 * tau * rtau2u * Lru) + (tau2 * tau2m1 * Lru**2)
+    lpot += (4 * tau2 * (u_-1) * tnfw_F(ru)) + (tau2 * tau2m1 * tnfw_acos2(ru))
+    lpot += (tau2 * np.log(u_)) * (tau2m1 * lntau - tau2 - 1)
+    lpot -= tau2 * (tau2m1 * lntau * np.log(2*ttau) + 2*np.log(tau/2) - ttau*(tau-pi)*np.log(ttau))
+    lpot *= M0 / ((tau2 + 1)**2 * 2 * pi * sigCrit * angDist**2) 
+    
+    return lpot.sum(axis=0) # rad^2 (summed over subhalos)
+
+
+
+""" #> MASS SHEET ====================
+================================== """
+
+#> mass sheet initialization
+def ms_frame(x, y, prof):
+    
+    #> unpacking kwargs
+    x0 = prof.get('x0', 0.0)  # arcsec
+    y0 = prof.get('y0', 0.0)  # arcsec
+    k0 = prof.get('k0', 0.0)  # []
+    
+    return x0, y0, k0
+
+#> mass sheet: deflection angles
+def ms_alpha(x, y, prof):
+    
+    #> ms frame
+    x0, y0, k0 = ms_frame(x, y, prof)
+    
+    #>>># DEFLECT #<<<#
+    
+    #> calculating deflection angles!
+    gx = k0 * (x - x0)      # arcsec
+    gy = k0 * (y - y0)      # arcsec
+    
+    return gx, gy # arcsec, arcsec
+
+#> mass sheet: deflection angles + jacobian
+def ms_alpha_jac(x, y, prof):
+    
+    #> ms frame
+    x0, y0, k0 = ms_frame(x, y, prof)
+    
+    #>>># DEFLECT + JACOBIAN #<<<#
+    
+    #> calculating deflection angles!
+    gx = k0 * (x - x0)      # arcsec
+    gy = k0 * (y - y0)      # arcsec
+    
+    #> calculating jacobian
+    gxx = k0
+    gxy = 0
+    gyy = k0
+    
+    return gx, gy, gxx, gxy, gxy, gyy # arcsec, arcsec, [], [], [], []
+
+#> mass sheet: lens potential
+def ms_lpot(x, y, prof):
+        
+    #> ms frame
+    x0, y0, k0 = ms_frame(x, y, prof)
+    
+    #> declarations
+    Xr = (x - x0)     # arcsec
+    Yr = (y - y0)     # arcsec
+    u_ = Xr**2 + Yr**2
+    
+    #>>># LPOT #<<<#
+    lpot = (k0 / 2) * u_ / u.arc_rad**2
+    
+    return lpot # rad^2
+
+
 """ #> GALAXY PROFILES ===============
 ================================== """
 
@@ -421,6 +878,16 @@ def alpha_points(x, y, bprof):
     for prof in bprof.get('ex', []):
         if prof.get('norm', 0.0) == 0: continue
         for o, v in zip(out, shear_alpha(x, y, prof)): o += v
+        
+    #>>># TNFW #<<<#
+    for prof in bprof.get('tnfw', []):
+        for chunk in tnfw_chunks(prof, x): # subhalos (vectorized in chunks)
+            for o, v in zip(out, tnfw_alpha(x, y, chunk, angDist, sigCrit)): o += v
+        
+    #>>># MS #<<<#
+    for prof in bprof.get('ms', []):
+        if prof.get('k0', 0.0) == 0: continue
+        for o, v in zip(out, ms_alpha(x, y, prof)): o += v
     
     return out # summed (ax, ay)
 
@@ -454,6 +921,16 @@ def alpha_jac_points(x, y, bprof):
     for prof in bprof.get('ex', []):
         if prof.get('norm', 0.0) == 0: continue
         for o, v in zip(out, shear_alpha_jac(x, y, prof)): o += v
+        
+    #>>># TNFW #<<<#
+    for prof in bprof.get('tnfw', []):
+        for chunk in tnfw_chunks(prof, x): # subhalos (vectorized in chunks)
+            for o, v in zip(out, tnfw_alpha_jac(x, y, chunk, angDist, sigCrit)): o += v
+        
+    #>>># MS #<<<#
+    for prof in bprof.get('ms', []):
+        if prof.get('k0', 0.0) == 0: continue
+        for o, v in zip(out, ms_alpha_jac(x, y, prof)): o += v
     
     return out # summed (ax, ay, axx, axy, ayx, ayy)
 
@@ -486,6 +963,31 @@ def lpot_points(x, y, bprof):
     for prof in bprof.get('ex', []):
         if prof.get('norm', 0.0) == 0: continue
         lpot += shear_lpot(x, y, prof)
+        
+    #>>># TNFW #<<<#
+    for prof in bprof.get('tnfw', []):
+        for chunk in tnfw_chunks(prof, x): # subhalos (vectorized in chunks)
+            lpot += tnfw_lpot(x, y, chunk, angDist, sigCrit)
+        
+    #>>># MS #<<<#
+    for prof in bprof.get('ms', []):
+        if prof.get('k0', 0.0) == 0: continue
+        lpot += ms_lpot(x, y, prof)
 
     return lpot # rad^2
 
+
+
+""" #> MAIN ==========================
+================================== """
+
+#> main function
+if __name__ == '__main__':
+    
+    #> name
+    import os
+    print('> '+os.path.basename(__file__))    
+    
+
+    # end
+# thank

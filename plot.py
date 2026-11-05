@@ -1,6 +1,6 @@
-# file name: plotting.py
-# author: John Miller Jr
-# modified for the Opus lensing code
+#> file name: plot.py
+#> author: John Miller Jr
+#> main plotting code for the Opus lensing code
 
 """ #> IMPORTS =======================
 ================================== """
@@ -11,7 +11,6 @@ import pandas as pd
 from pathlib import Path
 
 #> plotting
-import matplotlib as mpl
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 
@@ -33,9 +32,8 @@ dpi, imSize = 600, 80
 fontsize, labelpad = 15, 10
 
 #> contour levels
-kappa_levels = np.logspace(np.log10(0.1), np.log10(2.5), 35)
-lpot_levels = np.logspace(np.log10(2000), np.log10(100000), 35)
-kappa_multiples_levels = np.linspace(-0.01, 0.01, 35)
+kappa_levels = np.logspace(np.log10(0.1), np.log10(2.5), 35)                # []
+lpot_levels  = np.logspace(np.log10(0.5), np.log10(30), 35) / u.arc_rad**2  # rad^2
 
 #> color cycle
 colors = ['blue', 'red', 'orange', 'magenta', 'teal', 'limegreen', 'brown', 'darkviolet']
@@ -85,20 +83,21 @@ def legend(ax=None):
     ax.legend(framealpha=1, edgecolor='1', prop={'weight':'bold'})
     return
 
-#> zooms, saves, shows + closes a figure
-def finish(fig, ax=None, outFile=None, zoom=1, loc=None):
+#> sets the tick spacing
+def ticks(ax, xnum=0.5, ynum=0.5, method='multiple', **kwargs):
     
-    #> zoom function! :)
-    if ax is not None and zoom != 1:
-        ax.set_xlim(np.array(ax.get_xlim())/zoom)
-        ax.set_ylim(np.array(ax.get_ylim())/zoom)
+    #> imports
+    import matplotlib.ticker as ticker
     
-    #> saving (before showing, so the file is not blank)
-    if loc is None: loc = fig_loc
-    if outFile not in (None, False): fig.savefig(loc + str(outFile) + '.png', dpi=dpi, bbox_inches='tight')
-    
-    #> showing & closing
-    plt.show(); plt.close(fig)
+    #> multiple locator
+    if method == 'multiple':
+        ax.xaxis.set_major_locator(ticker.MultipleLocator(xnum, **kwargs))
+        ax.yaxis.set_major_locator(ticker.MultipleLocator(ynum, **kwargs))
+        
+    #> MaxNLocator
+    if method == 'max':
+        ax.xaxis.set_major_locator(ticker.MaxNLocator(xnum, **kwargs))
+        ax.yaxis.set_major_locator(ticker.MaxNLocator(ynum, **kwargs))
     
     return
 
@@ -118,26 +117,51 @@ def toBox(ax, margin=0.1):
     
     return
 
-#> sets the tick spacing
-def ticks(ax, xnum=0.5, ynum=0.5, method='multiple', **kwargs):
+#> strips everything but the plot itself
+def naked(fig, frame=True):
     
-    #> imports
-    import matplotlib.ticker as ticker
-    
-    #> multiple locator
-    if method == 'multiple':
-        ax.xaxis.set_major_locator(ticker.MultipleLocator(xnum, **kwargs))
-        ax.yaxis.set_major_locator(ticker.MultipleLocator(ynum, **kwargs))
+    #> iterating through every axis
+    for ax in list(fig.axes):
         
-    #> MaxNLocator
-    if method == 'max':
-        ax.xaxis.set_major_locator(ticker.MaxNLocator(xnum, **kwargs))
-        ax.yaxis.set_major_locator(ticker.MaxNLocator(ynum, **kwargs))
+        #> removing colorbars
+        if getattr(ax, '_colorbar', None) is not None: ax.remove(); continue
+        
+        #> removing title, labels, ticks
+        ax.set_title('')
+        ax.set_xlabel('')
+        ax.set_ylabel('')
+        ax.set_xticks([])
+        ax.set_yticks([])
+        
+        #> removes legend + frame
+        if ax.get_legend() is not None: ax.get_legend().remove()
+        if not frame: ax.axis('off')
+    
+    return
+
+#> zooms, saves, shows + closes a figure
+def finish(fig, ax=None, outFile=None, zoom=1, loc=None, naked_fig=False):
+    
+    #> stripping everything but the plot (if requested)
+    if naked_fig: naked(fig)
+    
+    #> zoom function! :)
+    if ax is not None and zoom != 1:
+        ax.set_xlim(np.array(ax.get_xlim())/zoom)
+        ax.set_ylim(np.array(ax.get_ylim())/zoom)
+    
+    #> saving (before showing, so the file is not blank)
+    if loc is None: loc = fig_loc
+    pad = 0.02 if naked_fig else 0.1   # small border when naked (keeps the frame line)
+    if outFile not in (None, False): fig.savefig(loc + str(outFile) + '.png', dpi=dpi, bbox_inches='tight', pad_inches=pad)
+    
+    #> showing & closing
+    plt.show(); plt.close(fig)
     
     return
 
 
-""" #> IMAGES ========================
+""" #> OVERLAYS ======================
 ================================== """
 
 #> plotting images on figure
@@ -146,7 +170,9 @@ def plotImages(ax, images, **kwargs):
     for im in images:
         ax.scatter(im[:,0],
                    im[:,1],
-                   zorder=5, s=imSize, label=int(np.isfinite(im[:,0]).sum()))
+                   zorder=5, s=imSize, 
+                   label=int(np.isfinite(im[:,0]).sum()),
+                   c='k')
     legend(ax)
     
     return
@@ -171,17 +197,17 @@ def lensMaps(bprof, nph=50):
     #> lens-plane grid 
     pix_arc = bprof['pix_arc'] 
     w = np.arange(-nph, nph, 1, dtype=float) / pix_arc   # arcsec
-    xg, yg = np.meshgrid(w, w)                           # arcsec
+    xg, yg = np.meshgrid(w, w)
     
     #> deflection angles + jacobian
-    ax, ay, axx, axy, ayx, ayy = profiles.alpha_jac_points(xg, yg, bprof) # arcsec, --
+    ax, ay, axx, axy, ayx, ayy = profiles.alpha_jac_points(xg, yg, bprof)
     
     #> kappa, shear, ccurves, mags
     kappa  = 0.5*(axx + ayy)
     gamma  = np.hypot(0.5*(axx - ayy), 0.5*(axy + ayx))
     lamt   = 1 - kappa - gamma
     lamr   = 1 - kappa + gamma
-    mu     = 1 / (lamt*lamr)     # signed mags
+    mu     = 1 / (lamt*lamr)
     
     return {'x': xg, 'y': yg, 'ax': ax, 'ay': ay, 'kappa': kappa, 'gamma': gamma,
             'lamt': lamt, 'lamr': lamr, 'mu': mu, 'pix_arc': pix_arc}
@@ -195,7 +221,7 @@ def critCaustics(maps, bprof):
     
     #> declarations
     x0, y0  = maps['x'][0,0], maps['y'][0,0]   # arcsec
-    arc_pix = maps['x'][0,1] - x0              # arcsec per pixel
+    arc_pix = maps['x'][0,1] - x0
     
     #> lam = 0 contours
     curves, caus = {}, {}
@@ -221,11 +247,52 @@ def critCaustics(maps, bprof):
     return (curves['lamt'], curves['lamr']), (caus['lamt'], caus['lamr']) # arcsec
 
 
-""" #> BASIC GALAXY PLOTS ============
+""" #> GALAXY PLOTS ==================
 ================================== """
 
+#> plots the lens potential
+def lpot(bprof, nph=50, **kwargs):
+    
+    #> kwargs
+    images  = kwargs.get('images', None)          # image positions [arcsec]
+    outFile = kwargs.get('outFile', None)         # file name in fig_loc (None = not saved)
+    naked   = kwargs.get('naked', False)          # True = only the plot itself
+    levels  = kwargs.get('levels', lpot_levels)   # contour levels [rad^2]
+    
+    #> initializing plot
+    fig, ax = plt.subplots(figsize=(6,6))
+    styleAx(ax, title='Lens Potential', sky=True)
+    
+    #> lens-plane grid
+    pix_arc = bprof['pix_arc']
+    w       = np.arange(-nph, nph, 1, dtype=float) / pix_arc  # arcsec
+    X, Y    = np.meshgrid(w, w)
+    
+    #> calculating lpot
+    psi = profiles.lpot_points(X, Y, bprof)                   # rad^2
+    
+    #> plotting!
+    cs = ax.contour(X, Y, psi, levels=levels, colors='k')
+    
+    #> plotting images
+    if images is not None: plotImages(ax, images)
+    
+    #> saving, showing & closing
+    finish(fig, outFile=outFile, naked_fig=naked)
+    
+    return
+
+
 #> plotting deflection angles
-def deflect(bprof, nph=50, outFile=False, images=None):
+def deflect(bprof, nph=50, **kwargs):
+    
+    #> kwargs
+    images  = kwargs.get('images', None)    # image positions [arcsec]
+    outFile = kwargs.get('outFile', None)   # file name in fig_loc (None = not saved)
+    naked   = kwargs.get('naked', False)    # True = only the plot itself
+    
+    #> flattening images (scatter takes (N, 2))
+    if images is not None: images = np.asarray(images).reshape(-1, 2)
 
     #> lens maps (arcsec)
     maps = lensMaps(bprof, nph)
@@ -258,13 +325,18 @@ def deflect(bprof, nph=50, outFile=False, images=None):
     plt.colorbar(gx); plt.colorbar(gy)
     
     #> saving, showing & closing
-    finish(fig, outFile=outFile)
+    finish(fig, outFile=outFile, naked_fig=naked)
     
     return
-    
+
 
 #> plots kappa
-def kappa(bprof, nph=50, images=None, outFile=False):
+def kappa(bprof, nph=50, **kwargs):
+    
+    #> kwargs
+    images  = kwargs.get('images', None)    # image positions [arcsec]
+    outFile = kwargs.get('outFile', None)   # file name in fig_loc (None = not saved)
+    naked   = kwargs.get('naked', False)    # True = only the plot itself
     
     #> initializing plot
     fig, ax = plt.subplots(figsize=(6,6))
@@ -283,73 +355,19 @@ def kappa(bprof, nph=50, images=None, outFile=False):
         plotImages(ax, images)
     
     #> saving, showing & closing
-    finish(fig, outFile=outFile)
-
-    return
-
-#> plots kappa
-def kappaMultipoles(bprof, nph=50, images=None, outFile=False):
-    
-    #> initializing plot
-    fig, ax = plt.subplots(figsize=(6,6))
-    styleAx(ax, title='Kappa', sky=True)
-    
-    #> calculating kappa (analytic)
-    maps = lensMaps(bprof, nph)
-    X, Y, kappa = maps['x'], maps['y'], maps['kappa']
-    
-    #> plotting!
-    cs = ax.contour(X, Y, kappa, levels=kappa_multiples_levels, colors='k')
-    # ax.clabel(cs, cs.levels, fontsize=10)
-    
-    #> plotting images
-    if images is not None:
-        plotImages(ax, images)
-    
-    #> saving, showing & closing
-    finish(fig, outFile=outFile)
-
-    return
-    
-
-""" #> FIMS ==========================
-================================== """
-
-#> plots the rpts/bpts of fims
-def fims(X, Y, deltx, delty, rpts, bpts):
-    
-    #> initializing plot
-    fig, axes = plt.subplots(1,3,figsize=(6*3,6))
-    
-    #> ploting!
-    for i, ax in enumerate(axes.flat):    
-        
-        #> deltx
-        if i == 0:
-            axes.set_title(r'$\Delta$X', fontweight='bold')
-            axes.set_ylabel('DEC [arcsec]')
-            gx = axes.contourf(X, Y, deltx)
-            
-        #> delty
-        if i == 1:
-            axes.set_title(r'$\Delta$Y', fontweight='bold')
-            axes.set_ylabel('DEC [arcsec]')
-            gx = axes.contourf(X, Y, delty)
-        
-        #> intersections
-        if i == 2:
-            axes.set_title(r'$\Delta$Y', fontweight='bold')
-            axes.set_ylabel('DEC [arcsec]')
-            gx = axes.contourf(X, Y, delty)
+    finish(fig, outFile=outFile, naked_fig=naked)
 
     return
 
 
-""" #> MAGNIFICATION =================
-================================== """
-    
 #> plots magnification map
-def mag(bprof, nph=50, images=None, outFile=None, zoom=1):
+def mag(bprof, nph=50, **kwargs):
+    
+    #> kwargs
+    images  = kwargs.get('images', None)    # image positions [arcsec]
+    outFile = kwargs.get('outFile', None)   # file name in fig_loc (None = not saved)
+    naked   = kwargs.get('naked', False)    # True = only the plot itself
+    zoom    = kwargs.get('zoom', 1)         # zoom factor
     
     #> getting magnification map
     maps   = lensMaps(bprof, nph)
@@ -374,17 +392,20 @@ def mag(bprof, nph=50, images=None, outFile=None, zoom=1):
     plt.colorbar(gx)
     
     #> zooming, saving, showing & closing
-    finish(fig, ax, outFile=outFile, zoom=zoom)
+    finish(fig, ax, outFile=outFile, zoom=zoom, naked_fig=naked)
     
     return
 
 
-""" #> CRITICAL CURVES/ CAUSTIC ======
-================================== """
-
 #> plots critical curves
-def ccurves(bprof, nph=50,
-            xs=None, ys=None, images=None, outFile=None, zoom=1):
+def ccurves(bprof, nph=50, **kwargs):
+    
+    #> kwargs
+    source  = kwargs.get('source', None)    # source positions [arcsec] (N, 2)
+    images  = kwargs.get('images', None)    # image positions [arcsec]
+    outFile = kwargs.get('outFile', None)   # file name in fig_loc (None = not saved)
+    naked   = kwargs.get('naked', False)    # True = only the plot itself
+    zoom    = kwargs.get('zoom', 1)         # zoom factor
     
     #> calculating kappa (overplots on kappa)
     maps  = lensMaps(bprof, nph)
@@ -400,11 +421,11 @@ def ccurves(bprof, nph=50,
     #> plotting!
     cs = ax.contour(maps['x'], maps['y'], 
                     kappa, levels=kappa_levels, colors='k', alpha=0.5)
-    for line in tcurve: ax.plot(*line.T, c='b', label=r'$\lambda_t$')
-    for line in rcurve: ax.plot(*line.T, c='r', label=r'$\lambda_r$')
+    for line in tcurve: ax.plot(*line.T, c='b')#, label=r'$\lambda_t$')
+    for line in rcurve: ax.plot(*line.T, c='r')#, label=r'$\lambda_r$')
     
     #> plotting source + images
-    if xs is not None: ax.scatter(xs, ys, c='r', zorder=2, marker='*', s=100)
+    if source is not None: ax.scatter(source[:,0], source[:,1], c='k', zorder=2, marker='*', s=100)
     
     #> plotting images
     if images is not None:
@@ -413,14 +434,20 @@ def ccurves(bprof, nph=50,
         plotImages(ax, images)
     
     #> zooming, saving, showing & closing
-    finish(fig, ax, outFile=outFile, zoom=zoom)
+    finish(fig, ax, outFile=outFile, zoom=zoom, naked_fig=naked)
     
     return
 
 
 #> plotting caustics
-def caustics(bprof, nph=50, 
-             xs=None, ys=None, images=None, outFile=None, zoom=1):
+def caustics(bprof, nph=50, **kwargs):
+    
+    #> kwargs
+    source  = kwargs.get('source', None)    # source positions [arcsec] (N, 2)
+    images  = kwargs.get('images', None)    # image positions [arcsec]
+    outFile = kwargs.get('outFile', None)   # file name in fig_loc (None = not saved)
+    naked   = kwargs.get('naked', False)    # True = only the plot itself
+    zoom    = kwargs.get('zoom', 1)         # zoom factor
 
     #> calculating kappa (overplots on kappa)
     maps  = lensMaps(bprof, nph)
@@ -436,11 +463,11 @@ def caustics(bprof, nph=50,
     #> plotting!
     cs = ax.contour(maps['x'], maps['y'], 
                     kappa, levels=kappa_levels, colors='k', alpha=0.5)
-    for line in dcaustic: ax.plot(*line.T, c='b')
-    for line in ocaustic: ax.plot(*line.T, c='r')
+    for line in dcaustic: ax.plot(*line.T, c='b')#, label=r'$\lambda_t$')
+    for line in ocaustic: ax.plot(*line.T, c='r')#, label=r'$\lambda_r$')
     
     #> plotting source + images
-    if xs is not None: ax.scatter(xs, ys, c='r', zorder=2, marker='*', s=100)
+    if source is not None: ax.scatter(source[:,0], source[:,1], c='k', zorder=2, marker='*', s=100)
     
     #> plotting images
     if images is not None:
@@ -450,51 +477,79 @@ def caustics(bprof, nph=50,
 
         
     #> zooming, saving, showing & closing
-    finish(fig, ax, outFile=outFile, zoom=zoom)
+    finish(fig, ax, outFile=outFile, zoom=zoom, naked_fig=naked)
     
     return
 
 
-#> plotting caustics
-def causticBox(bprof, boxPoints, nph=50, 
-               xs=None, ys=None, outFile=None, zoom=1, images=None):
+""" #> REQUESTED PLOTS ===============
+================================== """
 
-    #> calculating kappa (overplots on kappa)
-    maps  = lensMaps(bprof, nph)
-    kappa = maps['kappa']
+#> plots that can be requested
+PLOTS = {'kappa':    kappa,
+         'lpot':     lpot,
+         'deflect':  deflect,
+         'mag':      mag,
+         'ccurves':  ccurves,
+         'caustics': caustics}
+
+
+#> get the i-th galaxy's output
+def gal_data(out, i):
     
-    #> getting caustics (tangential, radial)
-    _, (dcaustic, ocaustic) = critCaustics(maps, bprof)
+    #> sources of galaxy i
+    m = out['gal'] == i
     
-    #> initializing plot
-    fig, ax = plt.subplots(figsize=(6,6))
-    styleAx(ax, title='Caustics + Kappa', sky=True)
+    #> default kwargs
+    gal_kw = {'images':  out['images'][m],     # arcsec
+              'source':  out['srcs'][m]}       # arcsec
     
-    #> plotting!
-    cs = ax.contour(maps['x'], maps['y'], 
-                    kappa, levels=kappa_levels, colors='k', alpha=0.5)
-    for line in dcaustic: ax.plot(*line.T, c='b')
-    for line in ocaustic: ax.plot(*line.T, c='r')
+    return out['bprofiles'][i], gal_kw
+
+
+#> plots the requested keys (e.g., ['kappa', 'caustics'])
+def request(out, keys, **kwargs):
     
-    #> plotting images
-    if images is not None:
-        ax.scatter(images[:,0],
-                   images[:,1],
-                   zorder=5, s=imSize, label=int(np.isfinite(images[:,0]).sum()))
-        legend(ax)
-      
-    #> this needs to be ordered... but how??
-    box = mpl.patches.Polygon(boxPoints, facecolor='none', 
-                              edgecolor='b', linestyle='--',
-                              linewidth=2)
-    # ax.add_patch(box)
+    #> imports
+    import modules.parse as parse
     
-    #> plotting source
-    if xs is not None: 
-        ax.scatter(xs, ys, c='r', zorder=2, marker='*', s=100)
+    #> unpacking kwargs
+    maxGals = kwargs.pop('maxGals', 10)     # maximum number of galaxies to plot
+    gals    = kwargs.pop('gals', None)      # galaxy indices to plot (None = every galaxy)
+    nph     = kwargs.pop('nph', 50)         # half pixel grid width (same as in gen())
+    outFile = kwargs.pop('outFile', None)   # base file name in fig_loc (None = not saved)
+    source  = kwargs.pop('source', False)   # sources: False = not plotted, True = each galaxy's, array = given [arcsec]
+    
+    #> one row per source (if gen(stack=False))
+    if 'bprofiles' not in out: out = parse.stack(out)
+    
+    #> checking keys
+    if isinstance(keys, str): keys = [keys]
+    bad = [k for k in keys if k not in PLOTS]
+    if len(bad) > 0: error.phrase(f'Plots not available: {bad}, options: {list(PLOTS)}')
+    
+    #> galaxies
+    if gals is None: gals = range(min(len(out['bprofiles']), maxGals))
+    
+    #> iterating through galaxies
+    for i in gals:
+        
+        #> gets gal info 
+        bprof_i, gal_kw = gal_data(out, i)
+        
+        #> sources (off by default)
+        if source is False: gal_kw.pop('source')
+        elif source is not True: gal_kw['source'] = np.asarray(source)
+        
+        #> iterates through requested plot keys
+        for key in keys:
             
-    #> zooming, saving, showing & closing
-    finish(fig, ax, outFile=outFile, zoom=zoom)
+            #> file name of this plot (None = not saved)
+            fname = None if outFile is None else f'{outFile}_{key}_gal{i}'
+            
+            #> updating kwargs
+            plot_kw = gal_kw | kwargs | {'outFile': fname}
+            PLOTS[key](bprof_i, nph=nph, **plot_kw)
     
     return
 
@@ -806,48 +861,6 @@ def bprof(bprofiles=None, csv_fileName='',
     
     return
 
-
-""" #> PNGS TO GIF ===================
-================================== """
-
-#> converts a set of pngs to a gif
-def pngs_to_gif(loc, scale=1.0, colors=256, duration=100):
-
-    #> imports
-    import os
-    import re
-    import glob
-    from PIL import Image
-
-    #> pngs
-    files = glob.glob(os.path.join(loc,'*.png'))
-    files = sorted(files,
-                   key=lambda x: int(re.findall(r'\d+',os.path.basename(x))[-1]))
-
-    #> target size
-    im0 = Image.open(files[0])
-    size = (int(im0.width*scale),
-            int(im0.height*scale))
-
-    #> frames
-    images = []
-
-    for file in files:
-
-        im = Image.open(file).convert('RGB')
-        im = im.resize(size)
-
-        #> reduce colors
-        im = im.convert('P', palette=Image.ADAPTIVE, colors=colors)
-        images.append(im)
-
-    #> gif
-    images[0].save(os.path.join(loc,'dynamic_pix_arc.gif'),
-                   save_all=True,
-                   append_images=images[1:],
-                   duration=duration,
-                   loop=0,
-                   optimize=True)
 
 """ #> MAIN ==========================
 ================================== """

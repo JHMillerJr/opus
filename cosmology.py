@@ -131,6 +131,23 @@ def critDensity(z, cosmo=u.cosmo):
     return rhoc # solMass/kpc^3
 
 
+#> returns the density contrast for a virialized halo at redshift z
+#> from eq 6 of 1997 Bryan & Norman, and eq 1 of 2014 van den Bosch 
+def densityContrast(z, cosmo=u.cosmo):
+    
+    #> dimensionless friedman eq; 2023 Birrer Eq. 12
+    E = lambda z: ( cosmo['omega_m_0']*(1 + z)**3 + cosmo['omega_lam_0'] )**0.5
+    
+    #> omega_m(z); 1997 Bryan & Norman
+    omega_m_z = ( cosmo['omega_m_0'] * (1+z)**3 ) / E(z)**2
+    x = omega_m_z - 1
+    
+    #> density contrast; 1997 Bryan & Norman Eq. 6
+    delta_vir_c = 18*(np.pi**2) + 82*x - 39*(x**2)
+    
+    return delta_vir_c
+
+
 #> calculates the einstein radius for a given lens M, zl, zs
 def einRadius(logM, zd, zs, cosmo=u.cosmo):
 
@@ -144,6 +161,38 @@ def einRadius(logM, zd, zs, cosmo=u.cosmo):
     ER = ( (frac1 * Dds) / (Ds * Dd) )**0.5 * u.arc_rad # arcsecond
 
     return ER # arcsec
+
+
+#> changes mass and concentration based on a difference in mdef
+def change_mdef(logmass, c, z, mdef_in='vir', mdef_out='200c', cosmo=u.cosmo):
+    
+    #> imports
+    from colossus.halo import mass_defs
+    
+    #> colossus cosmology
+    ccosmo = colossus_cosmology(cosmo)
+    h = ccosmo.H0 / 100 # reduced hubble param
+    
+    #> converting
+    M_in                = 10**logmass * h  # solMass --> solMass/h
+    M_out, R_out, c_out = mass_defs.changeMassDefinition(M_in, c, z, mdef_in, mdef_out, profile='nfw')
+    
+    return np.log10(M_out / h), c_out # log10(solMass), []
+
+
+#> returns colossus cosmology
+def colossus_cosmology(cosmo=u.cosmo):
+    
+    #> imports
+    from colossus.cosmology import cosmology as ccos
+    
+    ccosmo = ccos.setCosmology('myCosmo', 
+                               params=ccos.cosmologies['planck18'], # initial base cosmology (keeps Ob0, sigma8, and ns)
+                               H0 =cosmo['h0'],            # H0
+                               Om0=cosmo['omega_m_0'],     # omega_m_0
+                               relspecies=True,            # allows for non-zero omega_gamma
+                               flat=True)                  # ignores Ode0
+    return ccosmo
         
 
 """ #> MAIN ==========================

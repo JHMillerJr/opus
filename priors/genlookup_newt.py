@@ -297,8 +297,8 @@ def concentration(logmvir, zl):
     zls     = np.array([zl])
 
     #> cmr
-    if config['cmr'] == 'vir': c = priors.mass_c_vir_rel(M_halos, zls, cosmo=u.cosmo)
-    else: c = priors.mass_c_200_rel(M_halos, zls, cosmo=u.cosmo)
+    if config['cmr'] == 'vir': c = priors.mass_c_vir_rel(M_halos, zls, cosmo=u.cosmo, scatter_dex=0) # mean relation (no scatter)
+    else: c = priors.mass_c_200_rel(M_halos, zls, cosmo=u.cosmo, scatter_dex=0)                     # mean relation (no scatter)
 
     return float(np.atleast_1d(c)[0])
 

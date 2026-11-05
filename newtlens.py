@@ -1,6 +1,7 @@
 #> name: newtlens.py
 #> author: John Miller Jr
-#> descrp: newton-method lensing for opus: random sources, image finding (grid seeding + newton refinement), critical curves
+#> descrp: newton-method lensing for opus
+#  image finding w/ grid seeding and newton refinement
 
 """ #> IMPORTS =======================
 ================================== """
@@ -14,6 +15,7 @@ from matplotlib.path import Path
 import profiles
 import modules.error as error
 from modules.units import u; u=u()
+
 
 """ #> SOURCES =======================
 ================================== """
@@ -249,7 +251,7 @@ def find_images(xg, yg, bx_g, by_g, srcs, bprof, **kwargs):
             yt = y[k] - lam[todo]*sy[todo]                   # arcsec
 
             #> trial residuals
-            o = profiles.alpha_jac_points(xt, yt, bprof)              # (ax, ay, axx, axy, ayx, ayy)
+            o = profiles.alpha_jac_points(xt, yt, bprof)     # (ax, ay, axx, axy, ayx, ayy)
             rxt = xt - o[0] - bx[k]                          # arcsec
             ryt = yt - o[1] - by[k]                          # arcsec
             rnt = np.hypot(rxt, ryt) 

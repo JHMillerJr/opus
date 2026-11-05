@@ -179,8 +179,10 @@ def q_correct(vals, q, q_min=None):
     #> rho = r_area/t_area (at q_ref)
     rho = np.divide(r_area, t_area, out=np.ones_like(t_area), where=t_area > 0)
 
-    #> corrections
-    f_ER, f_q = q_factors(q, rho)
+    #> corrections (nan rho = failed table point w/ nan ER --> stays nan, rejected by selection)
+    ok        = np.isfinite(rho)
+    f_ER, f_q = np.full_like(rho, np.nan), np.full_like(rho, np.nan)
+    if ok.any(): f_ER[ok], f_q[ok] = q_factors(q[ok], rho[ok])
     q_low     = load_qfactor()['q'][0] if q_min is None else q_min
 
     return ER*f_ER, q_area*f_q, q_area_max*q_factor_max(q_low)

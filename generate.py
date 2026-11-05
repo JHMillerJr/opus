@@ -30,25 +30,6 @@ import modules.parse as parse
 global maxTries
 maxTries = 100
 
-#> returns plot dictionary
-def getPlotDict(atleast_one_plot=True, **kwargs):
-    
-    #> imports
-    import copy
-
-    #> default plotting dict
-    plotDict = {'kappa':         kwargs.get('kappa',          True), 
-                'deflect':       kwargs.get('deflect',       False),
-                'ccurves':       kwargs.get('ccurves',       False),
-                'caustics':      kwargs.get('caustics',       True), 
-                'caustics_zoom': kwargs.get('caustics_zoom', False)}
-    
-    #> making all false if wanted
-    if not atleast_one_plot:
-        plotDict = dict.fromkeys(plotDict, False)
-    
-    return copy.copy(plotDict)
-
 #> returns the save dictionary
 def getSaveDict(save_all=None, **kwargs):
     
@@ -117,12 +98,14 @@ def getObservables(add=None):
     return obs
 
 
-
 """ #> GALPROFILES ===================
 ================================== """
 
 #> default galProfiles
-def galProfiles(nfw=True, hern=True, mult=[1,3,4], ex=True):
+def galProfiles(nfw=True, hern=True, mult=[1,3,4], ex=True, subh=False):
+    
+    #> copying (so the caller's list is not edited)
+    mult = list(mult)
     
     #> '2' in mults not allowed --> remove, turn on EX (m=2)
     if 2 in mult: 
@@ -132,7 +115,8 @@ def galProfiles(nfw=True, hern=True, mult=[1,3,4], ex=True):
     
     #> default 'on' mass profiles
     galProfiles = {'nfw': nfw, 'hern': hern,  # should always be true
-                   'mult': mult, 'ex': ex}  # toggled
+                   'mult': mult, 'ex': ex,    # toggled
+                   'subh': subh}              # toggled
     
     return galProfiles
 
@@ -185,17 +169,28 @@ def save(out, **kwargs):
     #>>># SAVING #<<<#
     
     #> saveDict key: data key (file = <fileName>_<data key>)
-    ends = {'images': 'images', 'im_obs': 'obs', 
-            'im_mags': 'mags' , 'delays': 'delays', 
-            'sources': 'srcs' , 'nims': 'nims', 
-            'flag': 'flag'    , 'gal': 'gal',
-            'bprofiles': 'bprofiles', 'paramRanges': 'paramRanges',
-            'scprox': 'scprox',
-            'order_comp': 'order_comp', 'order_match': 'order_match',
-            'ER': 'ER', 'tau': 'tau', 'kappa': 'kappa', 'gamma': 'gamma',
-            'ER_slope': 'ER_slope', 'caus_area': 'caus_area', 'tcaus': 'tcaus',
-            'config': 'config',
-            'redraws': 'redraws'}
+    ends = {'images':           'images', # 
+            'im_obs':              'obs', # 
+            'im_mags':            'mags', # 
+            'delays':           'delays', # 
+            'sources':            'srcs', # 
+            'nims':               'nims', # 
+            'flag':               'flag', # 
+            'gal':                 'gal', # 
+            'bprofiles':     'bprofiles', # 
+            'paramRanges': 'paramRanges', # 
+            'scprox':           'scprox', # 
+            'order_comp':   'order_comp', # 
+            'order_match': 'order_match', # 
+            'ER':                   'ER', # 
+            'tau':                 'tau', # 
+            'kappa':             'kappa', # 
+            'gamma':             'gamma', # 
+            'ER_slope':       'ER_slope', # 
+            'caus_area':     'caus_area', # 
+            'tcaus':             'tcaus', # 
+            'config':           'config', # 
+            'redraws':         'redraws'} # 
     
     #> saving arrays
     for skey, key in ends.items():
@@ -213,14 +208,14 @@ def save(out, **kwargs):
 """ #> EXTRA OUTPUTS =================
 ================================== """
 
-#> convergence + shear at every image (nan for padding) []
+#> convergence + shear at every image
 def image_kappa_gamma(images, bprof):
     
     #> modules
     import profiles
     
     #> declarations
-    x, y  = images[:,:,0], images[:,:,1]                    # arcsec
+    x, y  = images[:,:,0], images[:,:,1]
     ok    = np.isfinite(x)
     kappa = np.full(x.shape, np.nan)
     gamma = np.full(x.shape, np.nan)
@@ -304,7 +299,7 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
     #> unpacking kwargs
     method      = kwargs.get('method', 'deflect')   # 'deflect' (morph order) or 'lpot' (fermat order + delays)
     observables = kwargs.get('observables', None)   # list of lenisng observables
-    srcs        = kwargs.get('srcs', None)          # supplied sources [arcsec] (otherwise random in caustic)
+    srcs        = kwargs.get('sources', kwargs.get('srcs', None)) # supplied sources [arcsec], 'sources' or 'srcs' (otherwise random in caustic)
     maxRedraw   = kwargs.get('maxRedraw', 10)       # redraw rounds for non-quads
     verbose     = kwargs.get('verbose', True)       # if wanting print statements
     order_comp  = kwargs.get('order_comp', False)   # compares morph vs fermat order of quads (lpot only)
@@ -472,9 +467,11 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
             out['order_match'] = np.full(len(srcs), np.nan)
             if quad.any(): out['order_comp'][quad], out['order_match'][quad] = order.morph_vs_fermat(out['images'][quad][:,:5])
     
-    else: #> if only using deflection angles (morphological order, quads only)
+    else: #> if only using deflection angles (morphological order for quads)
+        nq = (res['nims'] > 0) & ~quad & ~flag                                          # non-quads w/ images
         out['images'][quad,:5], out['mu'][quad,:5] = order.morph_order(ims[quad][:,:5], mu[quad][:,:5])
         out['images'][flag], out['mu'][flag]       = ims[flag], mu[flag]
+        out['images'][nq], out['mu'][nq]           = ims[nq], mu[nq]                    # unordered (no morph order)
         if order_comp and verbose: error.highlight("order_comp needs method='lpot' (no arrival times), skipping")
         if kwargs.get('tau', False) and verbose: error.highlight("tau needs method='lpot' (no lens potential), skipping")
     
@@ -556,17 +553,24 @@ def gen(**kwargs):
     hern        = kwargs.get('hern', True)      # hernquist profile
     mult        = kwargs.get('mult', [1,3,4])   # multipoles (i.e., m=1,3,4,...)
     ex          = kwargs.get('ex'  , True)      # external shear
-    galProf     = galProfiles(nfw=nfw, hern=hern, mult=mult, ex=ex)
+    subh        = kwargs.get('subh', False)     # tnfw subhalos from pyHalo
+    galProf     = galProfiles(nfw=nfw, hern=hern, mult=mult, ex=ex, subh=subh)
     paramRanges = params.toggleParams(galProf)
     
-    #> galaxy params given
+    #> galaxy params given (toggled only by the profile kwargs passed, i.e., mult=[] removes its multipoles)
     if kwargs.get('paramRanges', None) is not None:
         import copy
         paramRanges = copy.deepcopy(kwargs['paramRanges'])
+        passed      = {} # profile kwargs that were passed (nfw, hern, mult, ex)
+        for key in galProf:
+            if key in kwargs: passed[key] = galProf[key]
+        if 2 in kwargs.get('mult', []): passed['ex'] = True # m=2 is ex
+        paramRanges = params.toggleParams(passed, ranges=paramRanges)
     
     #> galaxy parameter priors
-    nfw_priors  = kwargs.get('nfw_priors' , True)              # halo mass function + mass-concentration relation
-    hern_priors = kwargs.get('hern_priors', True)              # stellar-to-halo mass relation + mass-size relation
+    priors      = kwargs.get('priors', True)
+    nfw_priors  = kwargs.get('nfw_priors' , priors)            # halo mass function + mass-concentration relation
+    hern_priors = kwargs.get('hern_priors', priors)            # stellar-to-halo mass relation + mass-size relation
     red_priors  = kwargs.get('red_priors' , redshifts is None) # redshift distribution (drawn if no redshifts given)
     priorDict   = kwargs.get('priorDict', params.getPriorDict(nfw=nfw_priors, hern=hern_priors, red=red_priors))
     selDict     = kwargs.get('selDict', params.getSelDict(**kwargs)) # selection effects (res, slcs, ER_resolution, ...)
@@ -634,11 +638,27 @@ if __name__ == '__main__':
     #> name
     print('> '+os.path.basename(__file__),'\n')
     
+    import plot
+    import params
+    
+    paramRanges = params.paramRanges()
+    paramRanges['nfw'][0]['axisrat']['fit'] = True
+    paramRanges['nfw'][0]['axisrat']['std'] = 0.01
+    
     #> test generate
     observables = getObservables(add=['d23'])
-    out = gen(numGals=10, numSource=1000, observables=observables, scprox=True)
-    parent_dir = save(out)
-    data = parse.load(parent_dir)
+    out = gen(numGals=1, numSource=1,
+              priors=False, mult=[], ex=False, subh=True, verbose=True,
+              c_scatter_dex=0)
+    
+    plot.request(out, ['ccurves'])#, zoom=1.2)
+    
+    #> journal club figures
+    # plot.request(out, ['ccurves'], zoom=1.2, naked=True, outFile='ccurves_pres_double')
+    # plot.request(out, ['caustics'], source=True, zoom=3, images=None, naked=True, outFile='caustics_pres_double')
+    
+    # parent_dir = save(out)
+    #data = parse.load(parent_dir)
 
     # end
 # thank

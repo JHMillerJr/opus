@@ -8,12 +8,11 @@
 #> standard imports
 import numpy as np
 import pandas as pd
-import time
-from scipy.stats import norm
 from scipy.optimize import brentq
 from scipy.integrate import cumulative_trapezoid
 
 #> modules
+import cosmology
 import modules.lookup as lookup
 from modules.units import u; u=u()
 import modules.error as error
@@ -21,7 +20,6 @@ from modules.truncated_mvn_sampler.minimax_tilting_sampler import TruncatedMVN
 
 #> colossus
 from colossus.lss import mass_function
-from colossus.cosmology import cosmology as ccos
 
 #> declarations
 maxTries = 100
@@ -98,7 +96,8 @@ def sample_priors(numGals, **kwargs):
         #> redrawing varied params of the rejected galaxies (priors that are off)
         df_in_resample = None
         if df_in is not None:
-            if redraw is not None: df_in.loc[mask, :] = redraw(np.flatnonzero(mask))[df_in.columns].to_numpy()
+            if redraw is not None: 
+                df_in.loc[mask, :] = redraw(np.flatnonzero(mask))[df_in.columns].to_numpy()
             df_in_resample = df_in.loc[mask].reset_index(drop=True)
         
         #> redrawing redshifts of rejected galaxies w/ fixed masses
@@ -546,26 +545,6 @@ def assign_redshifts(numGals, method='2D', **kwargs):
     return np.vstack([z_sample,z_remaining])
 
 
-""" #> DENSITY CONTRAST ==============
-================================== """
-
-#> returns the density contrast for a virialized halo at redshift z
-#> from eq 6 of 1997 Bryan & Norman, and eq 1 of 2014 van den Bosch 
-def densityContrast(z, cosmo=u.cosmo):
-    
-    #> dimensionless friedman eq; 2023 Birrer Eq. 12
-    E = lambda z: ( cosmo['omega_m_0']*(1 + z)**3 + cosmo['omega_lam_0'] )**0.5
-    
-    #> omega_m(z); 1997 Bryan & Norman
-    omega_m_z = ( cosmo['omega_m_0'] * (1+z)**3 ) / E(z)**2
-    x = omega_m_z - 1
-    
-    #> density contrast; 1997 Bryan & Norman Eq. 6
-    delta_vir_c = 18*(np.pi**2) + 82*x - 39*(x**2)
-    
-    return delta_vir_c
-
-
 """ #> HALO MASS FN ==================
 ================================== """
 
@@ -579,12 +558,7 @@ def halo_mass_fn(zls, cosmo=u.cosmo, **kwargs):
     ngrid      = kwargs.get('hmf_ngrid', 4096)     # number grid
     
     #> declarations
-    ccosmo = ccos.setCosmology('myCosmo', 
-                               params=ccos.cosmologies['planck18'], # initial base cosmology (keeps Ob0, sigma8, and ns)
-                               H0 =cosmo['h0'],            # H0
-                               Om0=cosmo['omega_m_0'],     # omega_m_0
-                               relspecies=True,            # allows for non-zero omega_gamma
-                               flat=True)                  # ignores Ode0
+    ccosmo = cosmology.colossus_cosmology(cosmo)
     # colossus.cosmology.setCosmology('planck18')
     
     #> reduced hubble param
@@ -656,29 +630,49 @@ def halo_cdf(zl, h, log10Mmin=11.5, log10Mmax=14.5, mdef='vir', ngrid=4096):
 def mass_c_rel(halom, zls, **kwargs):
     
     #> kwargs
-    cosmo = kwargs.get('cosmo', u.cosmo) # cosmology
-    mdef  = kwargs.get('mdef', 'vir')    # halo mass definition ('vir' or '200c')
+    cosmo      = kwargs.get('cosmo', u.cosmo)        # cosmology
+    mdef       = kwargs.get('mdef', 'vir')           # halo mass definition ('vir' or '200c')
+    scatter    = kwargs.get('c_scatter_dex', 0.13)   # lognormal scatter of the concentration [dex]
+    c_nsig     = kwargs.get('c_nsig', None)          # sigma offsets of the concentration (None = drawn)
     
     #> for virial mass
     if mdef in ['vir']:
-        return mass_c_vir_rel(M_virs=halom, # array of virial halo masses
-                              zls=zls,      # array of lens redshifts
-                              cosmo=cosmo)  # cosmology
+        return mass_c_vir_rel(M_virs=halom,        # array of virial halo masses
+                              zls=zls,             # array of lens redshifts
+                              cosmo=cosmo,         # cosmology
+                              scatter_dex=scatter, # lognormal scatter [dex]
+                              nsig=c_nsig)         # sigma offsets
     
     #> for m 200
     if mdef in ['200c']:
-        return mass_c_200_rel(M_200=halom,  # array of m200 halo masses
+        return mass_c_200_rel(M_200=halom,         # array of m200 halo masses
                               zl=np.asarray(zls, dtype=float), # array of lens redshifts
-                              cosmo=cosmo)  # cosmology
+                              cosmo=cosmo,         # cosmology
+                              scatter_dex=scatter, # lognormal scatter [dex]
+                              nsig=c_nsig)         # sigma offsets
     
     #> if mdef not found
     error.phrase(f'Mass definition of {mdef} not found in mass-concentration relation')
     return
 
+#> lognormal scatter of the concentration: log10 c = log10 c_mean + nsig * scatter_dex
+#> (scatter_dex = 0 returns c_mean, no random draws)
+def c_scatter(c_mean, scatter_dex=0.13, nsig=None):
+    
+    #> no scatter (median relation)
+    if scatter_dex == 0: return c_mean
+    
+    #> sigma offsets
+    if nsig is None: nsig = np.random.normal(size=np.shape(c_mean))
+    
+    return c_mean * 10**(np.asarray(nsig) * scatter_dex)
+
+
 #> mass-concentration_vir relation
 #> taken from Table 3 of 2014 Dutton & Maccio, plus eq 12 & 13
 #> w/ Planck cosmology
-def mass_c_vir_rel(M_virs, zls, cosmo=u.cosmo):
+#> scatter_dex: lognormal scatter [dex] (0.13 from Dutton & Maccio 2014), nsig: sigma offsets (None = drawn)
+def mass_c_vir_rel(M_virs, zls, cosmo=u.cosmo, scatter_dex=0.13, nsig=None):
     
     #> declarations
     h = cosmo['h0'] / 100      # reduced hubble param
@@ -696,13 +690,17 @@ def mass_c_vir_rel(M_virs, zls, cosmo=u.cosmo):
         log10_c_vir = a + ( b * np.log10(M) )
         haloc[i] = 10**(log10_c_vir)
     
+    #> lognormal scatter
+    haloc = c_scatter(haloc, scatter_dex, nsig)
+    
     return haloc
 
 
 #> mass-concentration_200 relation
 #> taken from Table 3 of 2014 Dutton & Maccio, plus eq 10 & 11
 #> w/ Planck cosmology
-def mass_c_200_rel(M_200, zl, cosmo=u.cosmo):
+#> scatter_dex: lognormal scatter [dex] (0.13 from Dutton & Maccio 2014), nsig: sigma offsets (None = drawn)
+def mass_c_200_rel(M_200, zl, cosmo=u.cosmo, scatter_dex=0.13, nsig=None):
     
     #> declarations
     h = cosmo['h0'] / 100    # reduced hubble param
@@ -715,6 +713,9 @@ def mass_c_200_rel(M_200, zl, cosmo=u.cosmo):
     #> mass-concentration relation
     log10_c_200 = a + ( b * np.log10(M) )
     c_200 = 10**(log10_c_200)
+    
+    #> lognormal scatter
+    c_200 = c_scatter(c_200, scatter_dex, nsig)
     
     return c_200
 

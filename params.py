@@ -1,5 +1,6 @@
-#> params.py
-# the precursor to deflections.py
+#> file name: params.py
+#> author: John Miller Jr
+#> contains profile parameters + handles parameter parsing for opus
     
 """ #> IMPORTS =======================
 ================================== """
@@ -20,136 +21,210 @@ from modules.units import u; u = u()
 from modules.truncated_mvn_sampler.minimax_tilting_sampler import TruncatedMVN    
 
 
+""" #> DECLARATIONS ==================
+================================== """
+
+#> where each prior's draws go in ranges
+PRIOR_LOCS = {'hmf' : {'prof':  'nfw', 'param':       'logmass', 'sample':  'log10_M_vir', 'group':  'nfw'},
+              'cmr' : {'prof':  'nfw', 'param': 'concentration', 'sample':        'c_vir', 'group':  'nfw'},
+              'shmr': {'prof': 'hern', 'param':       'logmass', 'sample': 'log10_M_star', 'group': 'hern'},
+              'msr' : {'prof': 'hern', 'param':        'effrad', 'sample':        'R_eff', 'group': 'hern'},}
+
+#> non-profile keys of ranges
+GLOBAL_KEYS = ['zl', 'zs', 'pix_arc']
+
+#> non-param keys of profiles
+META_KEYS = ['add', 'm', 'name']
+
+#> sampling distributions for varied params
+#  'dist': truncated normal, normal, truncated log10normal, log10normal, uniform
+DISTS = ['tnorm', 'norm', 'tlognorm', 'lognorm', 'uni']
+
+
 """ #> PARAM RANGES ==================
 ================================== """
 
-#> returns the profile input parameters
+#> returns the default profile input parameters
 def paramRanges():
     
     #> profiles
-    ranges = {'zl': 0.5,     # lens redshift
-              'zs': 1.0,     # source redshift
-              'pix_arc': 60, # pix/arc conversion
-              'nfw': [ # nfw
-                     {'name': 'p01',
-                      'x0':            {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False},   # x center of profile 
-                      'y0':            {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False},   # y center of profile
-                      'logmass':       {'init':   13, 'min':  10, 'max': 14, 'fit': False},   # log_10(M) [solMass]
-                      'concentration': {'init':    7, 'min':   2, 'max': 10, 'fit': False},   # concentration []
-                      'axisrat':       {'init': 0.85, 'min': 0.5, 'max':0.95,'fit': False},   # axis ratio []
-                      'theta':         {'init':  0.0, 'min': 0.0, 'max':90.0,'fit': False},   # position angle [deg]
-                      'add': True}],
-              'hern': [ # hern
-                      {'name': 'p02',
-                       'x0':      {'init': 0.0, 'min':-0.1, 'max':0.1, 'fit': False},   # x center of profile 
-                       'y0':      {'init': 0.0, 'min':-0.1, 'max':0.1, 'fit': False},   # y center of profile
-                       'logmass': {'init': 11.1, 'min':   8, 'max': 12, 'fit': False},  # log_10(M) [solMass]
-                       'effrad':  {'init':    5, 'min': 0.5, 'max': 10, 'fit': False},  # R_E; effective radius [kpc]
-                       'axisrat': {'init':'p01', 'min': 0.5, 'max':0.95,'fit': False},  # axis ratio []
-                       'theta':   {'init':  0.0, 'min':-180, 'max':180, 'fit': False},  # position angle [deg]
-                       'add': True}],
-              'mult': [ # multipoles
-                      {'m': 1,  # m num
-                       'x0':    {'init':0.0, 'min':-0.1, 'max': 0.1, 'fit': False},     # x center of profile 
-                       'y0':    {'init':0.0, 'min':-0.1, 'max': 0.1, 'fit': False},     # y center of profile
-                       'norm':  {'init':5e-3, 'min': 0.0, 'max':0.05, 'fit': False},    # normalization []
-                       'slope': {'init': 2.0, 'min': 2.0, 'max': 2.0, 'fit': False},    # slope []
-                       'theta': {'init':0.0, 'min': 0.0, 'max': 90,  'fit': False},     # position angle [deg]
-                       'add': True},
-                      {'m': 3,  # m num
-                       'x0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False},   # x center of profile 
-                       'y0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False},   # y center of profile
-                       'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False},   # normalization []
-                       'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False},   # slope []
-                       'theta': {'init':  0.0, 'min': -180,'max': 180, 'fit': False},   # position angle [deg]
-                       'add': True},
-                      {'m': 4,  # m num
-                       'x0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False},   # x center of profile 
-                       'y0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False},   # y center of profile
-                       'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False},   # normalization []
-                       'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False},   # slope []
-                       'theta': {'init':  0.0, 'min': -180,'max': 180, 'fit': False},   # position angle [deg]
-                       'add': True}],
-              'ex': [# ex shear
-                    {'norm':  {'init': 1e-2, 'min': 0.0, 'max':0.03, 'fit': False},     # normalization []
-                     'theta': {'init': 0.0,  'min':-180, 'max': 180, 'fit': False},     # position angle [deg]
-                     'add': True}],
+    ranges = {
+        
+    'zl': 0.5,     # lens redshift
+    'zs': 1.0,     # source redshift
+    'pix_arc': 60, # pix/arc conversion
+    'nfw': [ # nfw
+           {'name': 'p01',
+            'x0':            {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
+            'y0':            {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
+            'logmass':       {'init':   13, 'min':  10, 'max': 14, 'fit': False, 'dist': 'tnorm', 'std': None},   # log_10(M) [solMass]
+            'concentration': {'init':    7, 'min':   2, 'max': 10, 'fit': False, 'dist': 'tnorm', 'std': None},   # concentration []
+            'axisrat':       {'init': 0.85, 'min': 0.5, 'max':0.95,'fit': False, 'dist': 'tnorm', 'std': None},   # axis ratio []
+            'theta':         {'init':  0.0, 'min': 0.0, 'max':90.0,'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
+            'add': True}],
+    'hern': [ # hern
+            {'name': 'p02',
+             'x0':      {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},  # x center of profile 
+             'y0':      {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},  # y center of profile
+             'logmass': {'init': 11.1, 'min':   8, 'max': 12, 'fit': False, 'dist': 'tnorm', 'std': None},  # log_10(M) [solMass]
+             'effrad':  {'init':    5, 'min': 0.5, 'max': 10, 'fit': False, 'dist': 'tnorm', 'std': None},  # R_E; effective radius [kpc]
+             'axisrat': {'init':'p01', 'min': 0.5, 'max':0.95,'fit': False, 'dist': 'tnorm', 'std': None},  # axis ratio []
+             'theta':   {'init':  0.0, 'min':-180, 'max':180, 'fit': False, 'dist': 'tnorm', 'std': None},  # position angle [deg]
+             'add': True}],
+    'mult': [ # multipoles
+            {'m': 1,  # m num
+             'x0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
+             'y0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
+             'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
+             'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False, 'dist': 'tnorm', 'std': None},   # slope []
+             'theta': {'init':  0.0, 'min': 0.0, 'max':  90, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
+             'add': True},
+            {'m': 3,  # m num
+             'x0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
+             'y0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
+             'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
+             'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False, 'dist': 'tnorm', 'std': None},   # slope []
+             'theta': {'init':  0.0, 'min': -180,'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
+             'add': True},
+            {'m': 4,  # m num
+             'x0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
+             'y0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
+             'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
+             'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False, 'dist': 'tnorm', 'std': None},   # slope []
+             'theta': {'init':  0.0, 'min': -180,'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
+             'add': True}],
+    'ex':   [ # ex shear
+            {'norm':  {'init': 1e-2, 'min': 0.0, 'max':0.03, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
+             'theta': {'init': 0.0,  'min':-180, 'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
+             'add': True}],
+    'subh': [ # pyHalo subhalos (see ...)
+            {'sigma_sub':      {'init':  0.3, 'min':  0.0, 'max':  0.2, 'fit': False, 'dist': 'tnorm', 'std': None}, # amplitude of the SHMF at 10^8 solM [# of halos / kpc^2] (will triger automatic scaling from Gannon et al. 2025)
+             'shmf_log_slope': {'init':-1.93, 'min':-1.96, 'max': -1.9, 'fit': False, 'dist': 'tnorm', 'std': None}, # slope of the SHMF
+             'log_mlow':       {'init':  6.0, 'min':  6.0, 'max': 10.0, 'fit': False, 'dist': 'tnorm', 'std': None}, # log base 10 of the minimum halo mass to render
+             'log_mhigh':      {'init': 10.0, 'min':  6.0, 'max': 10.0, 'fit': False, 'dist': 'tnorm', 'std': None}, # log base 10 of the maximum halo mass to render
+             'x0':            'p01',                                           # host halo x center [arcsec]
+             'y0':            'p01',                                           # host halo y center [arcsec]
+             'logmass':       'p01',                                           # parent halo log mass (check mdef!) 
+             'concentration': 'p01',                                           # parent halo concentration (check mdef!)
+             'cone_opening_angle_arcsec': None,                                # diameter of the cone to generate subhalos in arcsec (None=use cone_opening_angle_ER)
+             'cone_opening_angle_ER': 6,                                       # diameter of the cone to generate subhalos in w.r.t. the Einstein radius of the lens
+             'log_mbound_min': 5.0,                                            # log10 of the minimum bound mass kept [solMass] (None = keep all)
+             'truncation_model_subhalos': 'TRUNCATION_GALACTICUS_ZINFALL',     # lens plane truncation model
+             'concentration_model_subhalos': 'DIEMERJOYCE19',                  # lens plane subhalo concentration model
+             'subhalo_spatial_distribution': 'UNIFORM',                        # subhalo spatial distribution ('UNIFORM' or 'PROJECTED_NFW' w/ r_tidal)
+             'r_tidal':  None,                                                 # core size which is the % of halo scale radius (only used w/ PROJECTED_NFW)
+             'add': False}],
+    
     }
     
     return ranges
 
+#> returns profile names (i.e., nfw='p01')
+def profile_names(ranges):
+    names = {}
+    for profile in ranges:                  # each profile (nfw, etc.)
+        if profile in GLOBAL_KEYS: continue # skipping redshifts & conversion
+        for dic in ranges[profile]:         # each dic in profile array
+            if 'name' in dic: names[dic['name']] = dic
+    return names
+
+
 #> prunes the non-varied params
-def pruneParams(ranges=paramRanges()):
+def pruneParams(ranges=None):
     
-    #> creating copy (needed)
+    #> modules
+    import modules.error as error
+    
+    #> default ranges if none provided
+    if ranges is None: ranges = paramRanges()
+    
+    #> copying
     ranges = deepcopy(ranges)
+    
+    #> profile names
+    all_names = profile_names(ranges)
+    
+    #> removing false adds
+    for profile in ranges:
+        if profile in GLOBAL_KEYS: continue # skipping redshifts & conversion
+        ranges[profile] = [d for d in ranges[profile] if d['add']]
+    names = profile_names(ranges) # saves name for dependant params
     
     #> iterating through ranges to create galaxy dict
     #> if not varied --> collapse
     #> if varied --> store path
     #> if dependant on another value --> store path
-    varied_params, depend_params, names = [], [], {}
-    for i, profile in enumerate(ranges.keys()):     # each profile (nfw, etc.)
-        if profile in ['zl', 'zs', 'pix_arc']: continue # skipping redshifts & conversion
-        ranges[profile] = [d for d in ranges[profile] if d['add']] # removing false adds
+    varied_params, depend_params = [], []
+    for profile in ranges:                          # each profile (nfw, etc.)
+        if profile in GLOBAL_KEYS: continue         # skipping redshifts & conversion
         for j, dic in enumerate(ranges[profile]):   # each dic in profile array (i.e., [m1, m3, ...]) 
-            for k, param in enumerate(dic):         # each param in dic
-                if param in ['add', 'm', 'name']:   # params are not fit (skips)
-                    if param in ['name']: names[dic[param]] =  dic # saves name for dependant params
-                    continue  # skips
+            for param in dic:                       # each param in dic
+                if param in META_KEYS: continue     # params are not fit (skips)
+                
+                #> non-dicts: config values (kept as is) or plain links (i.e., subh logmass='p01')
+                if not isinstance(dic[param], dict):
+                    is_link = isinstance(dic[param], str) and dic[param] in all_names
+                    if is_link: depend_params.append([param, dic, dic[param]])
+                    continue
+                
                 if not dic[param]['fit']:           # if not fitting
                     dic[param] = dic[param]['init'] # sets to init
-                    if 'p' in str(dic[param]): depend_params.append([param, dic, deepcopy(dic[param])]) # if param depends on another
+                    is_link = isinstance(dic[param], str) and dic[param] in all_names # links to another profile (i.e., hern val='p01')
+                    if is_link: depend_params.append([param, dic, dic[param]])        # if param depends on another
                 else: varied_params.append([profile, j, param, dic[param]]) # if param is varied
-                
-    #> need to resolve varied params first then dependant params
-    #> converting to numpy for later
-    varied_params = np.array(varied_params)
-    depend_params = np.array(depend_params)
+    
+    #> verifyiny links (linked profile must be added)
+    for param, dic, name in depend_params:
+        if name not in names: error.phrase(f'{param} links to {name}, but {name} is not added')
     
     return ranges, varied_params, depend_params, names
 
 
-#> toggles paramRanges (and prunes) based on paramDict values
+#> toggles paramRanges based on paramDict values (i.e., galProfiles)
+#  default ranges:  profiles not in paramDict are turned off
+#  supplied ranges: profiles not in paramDict are kept as they are (i.e., only mult=[] removes the multipoles)
 def toggleParams(paramDict, ranges=None):
     
-    #> gets default ranges if none provided
-    if ranges is None: ranges = paramRanges()
+    #> default ranges if none provided
+    supplied = ranges is not None
+    if not supplied: ranges = paramRanges()
+    
+    #> paramRanges' multipoles (templates for requested m that ranges does not have)
+    default_mults = paramRanges()['mult']
     
     #> iterating through paramRanges
-    for i, profile in enumerate(ranges.keys()):         # each profile (nfw, etc.)
-        if profile in ['zl', 'zs', 'pix_arc']: continue # skipping redshifts & conversion
-        if profile != 'mult': # if not mult
-            ranges[profile][0]['add'] = paramDict[profile] # changing add bool
-        else:
-            mult_dic = deepcopy(ranges[profile][0])     # creating mult dic template
-            ranges[profile] = []                        # clearing pre-set
-            for j, m in enumerate(paramDict[profile]):  # each dic in profile array (i.e., [m1, m3, ...]) 
-                ranges[profile].append(deepcopy(mult_dic))
-                ranges[profile][j]['m'] = m
+    for profile in ranges:                             # each profile (nfw, etc.)
+        if profile in GLOBAL_KEYS: continue            # skipping redshifts & conversion
+        if supplied and profile not in paramDict: continue # supplied ranges: not requested --> kept as is
+        if profile != 'mult':               # if not mult
+            ranges[profile][0]['add'] = paramDict.get(profile, False) # changing add bool (off if not requested)
+        else:                       # multipoles
+            mults = ranges[profile] + default_mults # multipole dicts (ranges' first, then paramRanges' m = 1, 3, 4)
+            ranges[profile] = []                    # requested m (off if not requested)
+            for m in paramDict.get(profile, []):
+                
+                #> m's own dict (ranges' first), otherwise paramRanges' m=4 
+                dic = None
+                for mult in mults:
+                    if dic is None and mult['m'] == m: dic = mult
+                if dic is None: dic = default_mults[2]
+                
+                #> copying (w/ requested m)
+                dic = deepcopy(dic)
+                dic['m'] = m
+                ranges[profile].append(dic)
     
     return ranges
     
 
-""" #> BPROFILES =====================
+""" #> DICTIONARIES ==================
 ================================== """
 
 #> returns prior dictionary (if drawing from priors)
 def getPriorDict(nfw=False, hern=False, red=False, **kwargs):
     
-    #> modules
-    import modules.error as error
-    
     #> kwargs
     all_ = kwargs.get('all', None)
-    
-    #> older individual keys (hmf & cmr --> nfw, shmr & msr --> hern; must be turned on/off together)
-    for group, keys in {'nfw': ['hmf', 'cmr'], 'hern': ['shmr', 'msr']}.items():
-        old = [kwargs[k] for k in keys if k in kwargs]
-        if len(old) == 0: continue
-        if len(old) == 1 or old[0] != old[1]: error.phrase(f'{keys[0]} and {keys[1]} must be turned on/off together (use {group}=)')
-        if group == 'nfw': nfw = nfw or old[0]
-        if group == 'hern': hern = hern or old[0]
     
     #> default if drawing from priors
     priorDict = {'nfw' : nfw,  # halo mass function (hmf) + mass-concentration relation (cmr)
@@ -157,14 +232,12 @@ def getPriorDict(nfw=False, hern=False, red=False, **kwargs):
                  'red' : red}  # redshift distribution
     
     #> setting all
-    if all_ is not None:
-        for key in priorDict:
-            priorDict[key] = all_
+    if all_ is not None: priorDict = {key: all_ for key in priorDict}
     
     return priorDict
 
 
-#> returns selection dictionary (which selection effects reject galaxies when drawing from priors)
+#> returns selection dictionary (selection effects used when drawing from priors)
 def getSelDict(res=True, slcs=True, **kwargs):
     
     #> kwargs
@@ -183,153 +256,354 @@ def getSelDict(res=True, slcs=True, **kwargs):
     return selDict
 
 
-#> returns batch profiles for deflections based on parameter ranges
-def bprofiles(numGals, ranges=paramRanges(), **kwargs):
+""" #> BPROFS SAMPLING ===============
+================================== """
+
+#> lower/upper bounds of the varied params inds (min, max; unless supplied)
+def param_bounds(varied_params, inds, lb=None, ub=None):
+    
+    #> lower bound (min, unless supplied)
+    if lb is None: lb = np.array([ varied_params[j][3]['min'] for j in inds ])
+    else:          lb = np.array(lb)
+    
+    #> upper bound (max, unless supplied)
+    if ub is None: ub = np.array([ varied_params[j][3]['max'] for j in inds ])
+    else:          ub = np.array(ub)
+    
+    return lb, ub
+
+
+#> truncated normal sampler of the varied params inds (tnorm, norm, tlognorm, lognorm) --> draw(n) (len(inds), n), lb
+#  norm & lognorm params (unbounded): bounds -inf, inf
+#  tlognorm & lognorm params  (logs): sampled in log10 (init = median; std & cov in dex), returned as 10**
+def tnorm_sampler(varied_params, inds, unbounded=(), logs=(), **kwargs):
+    
+    #> modules
+    import modules.error as error
     
     #> kwargs
-    verbose = kwargs.get('verbose', False)
-    seed = kwargs.get('seed', None)
+    seed     = kwargs.get('seed', None)          # random seed
+    verbose  = kwargs.get('verbose', False)      # prints mean, cov, & std
+    mu       = kwargs.get('norm_mu', None)       # mean vector (default init)
+    cov      = kwargs.get('norm_cov', None)      # covariance matrix
+    std      = kwargs.get('norm_std', None)      # std vector (diagonal cov; ignored if norm_cov)
+    std_perc = kwargs.get('norm_std_perc', 10)   # default std [% of param range]
+    lb       = kwargs.get('norm_lb', None)       # truncation lower bounds (default min; tnorm only)
+    ub       = kwargs.get('norm_ub', None)       # truncation upper bounds (default max; tnorm only)
     
-    #> changing varied params based on priors
-    priorLocs = {'hmf' : {'prof':  'nfw', 'param':       'logmass', 'sample':  'log10_M_vir', 'group':  'nfw'},
-                 'cmr' : {'prof':  'nfw', 'param': 'concentration', 'sample':        'c_vir', 'group':  'nfw'},
-                 'shmr': {'prof': 'hern', 'param':       'logmass', 'sample': 'log10_M_star', 'group': 'hern'},
-                 'msr' : {'prof': 'hern', 'param':        'effrad', 'sample':        'R_eff', 'group': 'hern'},}
+    #> means (init, unless supplied)
+    if mu is None: mu = np.array([ varied_params[j][3]['init'] for j in inds ])
+    else:          mu = np.array(mu)
     
-    #> iterating thru priors
+    #> bounds
+    lb, ub = param_bounds(varied_params, inds, lb, ub)
+    
+    #> log params (tlognorm & lognorm)
+    log = np.isin(inds, logs) # log params of inds
+    if np.any(mu[log] <= 0) or np.any(lb[log] < 0): 
+        error.phrase('tlognorm & lognorm params need init > 0 and min >= 0')
+    mu, lb, ub = mu.astype(float), lb.astype(float), ub.astype(float)
+    with np.errstate(divide='ignore'): # log10(0) --> -inf
+        mu[log] = np.log10(mu[log])
+        lb[log] = np.log10(lb[log])
+        ub[log] = np.log10(ub[log])
+    
+    #> builds covariance
+    #  options (in order):
+    #  1. supplied (=cov)
+    #  2. diagonal w/ 
+    #     2a. norm_std
+    #     2b. param's 'std'
+    #     2c. std_perc % of the param range
+    
+    d = len(inds) # num dims
+    if cov is not None: cov = np.array(cov).reshape(d,d)
+    else:
+        
+        #> std of each param (norm_std, otherwise the param's 'std')
+        if std is None: std = [ varied_params[j][3].get('std', None) for j in inds ]
+        std = list(std)
+        
+        #> params w/o a std --> std_perc % of the param range
+        rng = np.subtract(ub, lb) # param range
+        for k in range(d):
+            if std[k] is None: std[k] = rng[k] * std_perc / 100
+        
+        #> diagonal covariance
+        std = np.array(std, dtype=float)
+        cov = np.identity(d) * std**2 # squares std --> var
+        
+        #> checking (a log param w/ min = 0 has an infinite range)
+        if not np.all(np.isfinite(std)): 
+            error.phrase("default std is infinite (tlognorm/lognorm param w/ min = 0): set its 'std' [dex] or norm_std")
+    
+    #> norm & lognorm params (no truncation)
+    free = np.isin(inds, unbounded)           # norm & lognorm params of inds
+    lb   = np.where(free, -np.inf, lb)        # lower bounds
+    ub   = np.where(free,  np.inf, ub)        # upper bounds
+    
+    #> if want to print cov and std
+    if verbose:
+        print('> The mean vector is:\n', mu)
+        print('> The covariance matrix is:\n', cov)
+        print('> The standard deviation vector is:\n', np.diag(cov)**0.5)
+        print()
+    
+    #> sampling from a truncated multivariate normal
+    tmvn = TruncatedMVN(mu, cov, lb, ub, seed=seed)
+    def draw(n): 
+        samples      = np.array(tmvn.sample(n))
+        samples[log] = 10**samples[log] # log params --> 10**
+        return samples
+    
+    #> lower bounds in the params' own units (log params --> 10**)
+    lb_out      = lb.copy()
+    lb_out[log] = 10**lb[log]
+    
+    return draw, lb_out
+
+
+#> uniform sampler of the varied params inds --> draw(n) (len(inds), n), lb
+def uni_sampler(varied_params, inds, uni_rng, **kwargs):
+    
+    #> kwargs
+    verbose = kwargs.get('verbose', False) # prints bounds
+    lb      = kwargs.get('uni_lb', None)   # lower bounds (default min)
+    ub      = kwargs.get('uni_ub', None)   # upper bounds (default max)
+    
+    #> bounds
+    lb, ub = param_bounds(varied_params, inds, lb, ub)
+    
+    #> if want to print bounds
+    if verbose:
+        print('> The uniform lower bounds are:\n', lb)
+        print('> The uniform upper bounds are:\n', ub)
+        print()
+    
+    #> sampling from a uniform dist
+    def draw(n): return uni_rng.uniform(low=lb, high=ub, size=(n, len(inds))).T
+    
+    return draw, lb
+
+
+#> sampler of every varied param --> draw(n) (d, n) in varied_params order, lb (d,)
+def make_sampler(varied_params, **kwargs):
+    
+    #> modules
+    import modules.error as error
+    
+    #> kwargs
+    seed     = kwargs.get('seed', None)     # random seed
+    dist_all = kwargs.get('dist_all', None) # sets the dist of every varied param
+    
+    #> checking dist_all
+    if dist_all is not None and dist_all not in DISTS: 
+        error.phrase(f"dist_all={dist_all} not understood. Please use one of {DISTS}")
+    
+    #> varied param indices of each dist
+    groups = {dist: [] for dist in DISTS}
+    for j, p in enumerate(varied_params):
+        
+        #> param's dist (default tnorm; dist_all overrides)
+        if dist_all is None: dist = p[3].get('dist', 'tnorm')
+        else:                dist = dist_all
+        
+        #> checking
+        if dist not in DISTS: 
+            error.phrase(f"dist={dist} of {p[0]} {p[2]} not understood. Please use one of {DISTS}")
+        groups[dist].append(j)
+    
+    #> random generator of the uniform draws (seeded)
+    uni_rng = np.random.default_rng(seed)
+    
+    #> dists w/o a sampler
+    for dist in DISTS:
+        if len(groups[dist]) and dist not in ['tnorm', 'norm', 'tlognorm', 'lognorm', 'uni']: 
+            error.phrase(f'dist={dist} is in DISTS, but make_sampler has no sampler for it')
+    
+    #> varied param indices of the normal dists (one truncated normal)
+    norms     = sorted(groups['tnorm'] + groups['norm'] + groups['tlognorm'] + groups['lognorm'])
+    unbounded = groups['norm'] + groups['lognorm']     # bounds -inf, inf
+    logs      = groups['tlognorm'] + groups['lognorm'] # sampled in log10
+    
+    #> sampler of each dist
+    d         = len(varied_params)                     # num dims
+    draws, lb = [], np.full(d, np.nan)                 # (inds, draw) of each sampler, lower bounds
+    if len(norms):
+        draw_norm, lb[norms] = tnorm_sampler(varied_params, norms, unbounded, logs, **kwargs)
+        draws.append((norms, draw_norm))
+    if len(groups['uni']):
+        draw_uni, lb[groups['uni']] = uni_sampler(varied_params, groups['uni'], uni_rng, **kwargs)
+        draws.append((groups['uni'], draw_uni))
+    
+    #> every varied param
+    def draw(n):
+        samples = np.empty((d, n))
+        for inds, draw_dist in draws: samples[inds] = draw_dist(n)
+        return samples
+    
+    return draw, lb
+
+
+""" #> BPROFS PRIORS =================
+================================== """
+
+#> index of a varied param in varied_params (None if not varied; first profile of prof only)
+def varied_index(varied_params, prof, param):
+    for j, p in enumerate(varied_params):
+        if p[0] == prof and p[1] == 0 and p[2] == param: return j
+    return None
+
+
+#> lookup inputs from the galaxy params: params of the priors that are off + axis ratio
+def prior_inputs(ranges, varied_params, samples, priorDict, inds):
+    
+    #> modules
+    import pandas as pd
+    import modules.error as error
+    
+    #> inputs: params of the priors that are off (e.g., hmf off --> nfw logmass)
+    inputs = []
+    for loc in PRIOR_LOCS.values():
+        if priorDict[loc['group']]: continue # drawn by the prior (not an input)
+        inputs.append((loc['prof'], loc['param'], loc['sample']))
+    
+    #> + nfw axis ratio (hern shares it) for the lookup's q corrections
+    if len(ranges['nfw']): inputs.append(('nfw', 'axisrat', 'axisrat'))
+    
+    #> galaxy values: sampled (if varied), otherwise the fixed value
+    cols = {}
+    for prof, param, col in inputs:
+        if len(ranges[prof]) == 0: 
+            error.phrase(f'{prof} priors are off, but there is no {prof} profile to take {param} from')
+        j = varied_index(varied_params, prof, param)
+        if j is not None: cols[col] = samples[j][inds]                                # varied --> sampled values
+        else:             cols[col] = np.full(len(inds), float(ranges[prof][0][param])) # fixed --> its value
+    
+    return pd.DataFrame(cols)
+
+
+#> draws from the priors --> df, redshifts, pix_arc
+def sample_from_priors(numGals, ranges, varied_params, draws, **kwargs):
+    
+    #> modules
+    import priors
+    
+    #> kwargs
+    priorDict = kwargs.get('priorDict') # which priors are on
+    
+    #> varied draws
+    samples = draws['samples'] # (d, numGals), edited in place by redraw (bprofiles reads it)
+    draw    = draws['draw']    # sampler of every varied param
+    lb      = draws['lb']      # lower bounds
+    
+    #> varied lookup inputs (params of the priors that are off; redrawing them changes the masses/sizes)
+    varied_inputs = []
+    for loc in PRIOR_LOCS.values():
+        if priorDict[loc['group']]: continue # drawn by the prior (not an input)
+        j = varied_index(varied_params, loc['prof'], loc['param'])
+        if j is not None: varied_inputs.append(j)
+    
+    #> lower edge of the axis-ratio prior (the lookup's p_quad normalization)
+    j_q = varied_index(varied_params, 'nfw', 'axisrat')
+    if j_q is not None:      q_min = lb[j_q]                            # varied --> its lower bound
+    elif len(ranges['nfw']): q_min = float(ranges['nfw'][0]['axisrat']) # fixed --> its value
+    else:                    q_min = None                               # no nfw --> calibrated min
+    
+    #> redraws the varied params of rejected galaxies --> their new lookup inputs
+    def redraw(inds):
+        samples[:, inds] = draw(len(inds))
+        return prior_inputs(ranges, varied_params, samples, priorDict, inds)
+    if not varied_inputs and j_q is None: redraw = None # nothing to redraw
+    
+    #> lookup inputs (values for priors that are off)
+    df_in = prior_inputs(ranges, varied_params, samples, priorDict, np.arange(numGals))
+    
+    #> sampling (kwargs passed thru: priorDict, redshifts, mdef, seed, ...)
+    df = priors.sample_priors(numGals, **(kwargs | {'df_in':       df_in,                  # values for priors that are off
+                                                    'q_min':       q_min,                  # axis-ratio prior lower edge
+                                                    'redraw_mass': len(varied_inputs) > 0, # redraw changes masses/sizes
+                                                    'redraw':      redraw}))              # redraws rejected galaxies (or None)
+    
+    return df, df[['zl', 'zs']].to_numpy(), df['pix_arc']
+
+
+""" #> BPROFS ========================
+================================== """
+
+#> returns batch profiles based on parameter ranges
+def bprofiles(numGals, ranges=None, **kwargs):
+    
+    #>>># KWARGS, EDITS, & CHECKS #<<<#
+    
+    #> modules
+    import profiles
+    import modules.error as error
+    
+    #> gets default ranges if none provided (copied, so the caller's ranges are not edited)
+    ranges = paramRanges() if ranges is None else deepcopy(ranges)
+    
+    #> unpacking kwargs
+    verbose   = kwargs.get('verbose', False)
+    pix_arc   = kwargs.get('pix_arc', np.array([float(ranges['pix_arc'])] * numGals))
+    cosmo     = kwargs.get('cosmo', u.cosmo)
     priorDict = kwargs.get('priorDict', getPriorDict())
-    if any(priorDict.values()):      # if there is at least one prior
-        for key in priorLocs.keys(): # iterating thru each prior
-            if not priorDict[priorLocs[key]['group']]: continue # if not used, continue
-            for prof in ranges[priorLocs[key]['prof']]:
-                prof[priorLocs[key]['param']]['fit'] = False
-                prof[priorLocs[key]['param']]['init'] = 0.0
+    redshifts = kwargs.get('redshifts', None)
+    mdef      = kwargs.get('mdef', 'vir') # halo mass definition ('vir' or '200c')
+    #> (seed, dist_all, norm_mu, norm_cov, norm_std, norm_std_perc, norm_lb, norm_ub (tnorm, norm, tlognorm, lognorm params), uni_lb, uni_ub --> make_sampler)
+    
+    #> halo mass definition, 'vir' or '200c'
+    if mdef not in ['vir', '200c']: 
+        error.phrase(f"mdef={mdef} not understood. Please use 'vir' or '200c'")
+    
+    #> turns off the params that priors replace (not fit, init 0.0)
+    for loc in PRIOR_LOCS.values():                # iterating thru each prior
+        if not priorDict[loc['group']]: continue   # if not used, continue
+        for prof in ranges[loc['prof']]:
+            prof[loc['param']]['fit']  = False
+            prof[loc['param']]['init'] = 0.0
+    
+    #> same (zl, zs) for every galaxy (if not supplied & not drawn from priors)
+    if (redshifts is None) and (not priorDict['red']):
+        redshifts = np.tile([ranges['zl'], ranges['zs']], (numGals,1))
+    
+    
+    #>>># GETTING RANGES #<<<#
     
     #> pruning non-varied params
     ranges, varied_params, depend_params, names = pruneParams(ranges)
-        
-    #> pix_arc, etc.
-    pix_arc = kwargs.get('pix_arc', np.array([float(ranges['pix_arc'])] * numGals))
-    uniform = kwargs.get('uniform', False)
-    cosmo = kwargs.get('cosmo', u.cosmo)
     
-    #> halo mass definition (nfw density contrast, hmf, cmr, & look-up tables): 'vir' or '200c'
-    mdef = kwargs.get('mdef', 'vir' if priorDict['nfw'] else '200c')
-    if mdef not in ['vir', '200c']:
-        import modules.error as error
-        error.phrase(f"mdef={mdef} not understood. Please use 'vir' or '200c'")
-    
-    #> checking
-    redshifts = kwargs.get('redshifts', None)
-    if (redshifts is None) and (not priorDict['red']):
-        redshifts = np.tile([ranges['zl'], ranges['zs']], (numGals,1)) # same (zl, zs) for every galaxy
-    
-    #> number of varied parameters
-    d = len(varied_params) # num dims
-    
-    #> print the varied paramsW
-    if verbose:
+    #> print the varied params
+    if verbose: 
         print('> The varied params are:')
-        for var in varied_params:
-            print(f'>   {var[0]}, {var[1]}, {var[2]}')
+        for var in varied_params: print(f'>   {var[0]}, {var[1]}, {var[2]}')
         print()
     
-    #> IM NOT SURE IF I NEED THIS OR IF EVERYTHING AFTER THIS WILL BE OKAY WITH D=0 (i think it's okay)
-    if d: # if there are varied parameters (otherwise can skip)
     
-        #> unpacking kwargs
-        mu  = kwargs.get('mu', None)
-        cov = kwargs.get('cov', None)
-        ub  = kwargs.get('ub', None)
-        lb  = kwargs.get('lb', None)
-        
-        #> creating mean vector and u&l bounds
-        if mu is None: mu = np.array([ x['init'] for x in varied_params[:,3] ]) # means (init)
-        else: mu = np.array(mu)
-        if ub is None: ub = np.array([ x['max']  for x in varied_params[:,3] ]) # upper bound (max)
-        else: ub = np.array(ub)
-        if lb is None: lb = np.array([ x['min']  for x in varied_params[:,3] ]) # lower bound (min)
-        else: lb = np.array(lb)
-        
-        #> getting parameter range
-        rng = np.subtract(ub, lb) # param range
-        std_range_perc = kwargs.get('std_range_perc', 10) # sets std based on % of parameter range
-        
-        #> if using truncated gaussian (the default)
-        if not uniform:
-        
-            #> covariance matrix (identity for now)
-            if cov is None:
-                cov = np.identity(d)
-                cov = cov * (rng * std_range_perc / 100)**2 # squares to std --> var
-            else: cov = np.array(cov).reshape(d,d)
-            
-            if verbose: # if want to print cov and std
-                # print('> The params being varied are:\n', varied_params[:,0:2])
-                print('> The mean vector is:\n', mu)
-                print('> The covariance matrix is:\n', cov)
-                print('> The standard deviation vector is:\n', np.diag(cov)**0.5)
-                print()
-            
-            #> sampling from the truncated multivariate normal distribution
-            tmvn = TruncatedMVN(mu, cov, lb, ub, seed=seed)
-            samples = tmvn.sample(numGals)
-            samples = np.array(samples) #, dtype=np.float32) #> converts to cupy float32 
-            
-        #> if wanting a uniform distribution
-        elif uniform:
-            
-            #> sampling from uniform dist
-            samples = np.random.uniform(low=lb, high=ub, size=(numGals, d)).T
-            
-            
-    #> drawing from priors
+    #>>># SAMPLING #<<<#
+    
+    #> sampling 'fit'=True params by their dist (empty if there are no varied params)
+    samples, draw, lb = np.empty((0, numGals)), None, None
+    if len(varied_params):
+        draw, lb = make_sampler(varied_params, **kwargs)             # sampler of every varied param
+        samples  = draw(numGals)                                     # (d, numGals)
+    
+    #> drawing from priors (overwrites redshifts & pix_arc)
+    df = None
     if any(priorDict.values()):
-        
-        #> drawing from priors
-        import priors # importing priors
-        import pandas as pd
-        import modules.error as error
-        
-        #> axis ratio: varied index + lower edge of its prior (p_quad normalization)
-        jq = [k for k, p in enumerate(varied_params) if p[0] == 'nfw' and p[1] == 0 and p[2] == 'axisrat']
-        q_min = lb[jq[0]] if jq else (float(ranges['nfw'][0]['axisrat']) if len(ranges['nfw']) else None)
-        
-        #> galaxy values of the prior inputs whose priors are off (sampled or fixed paramRanges)
-        def prior_inputs(inds):
-            cols = {}
-            for key in priorLocs:
-                if priorDict[priorLocs[key]['group']]: continue
-                prof, param, col = priorLocs[key]['prof'], priorLocs[key]['param'], priorLocs[key]['sample']
-                if len(ranges[prof]) == 0: error.phrase(f'{prof} priors are off, but there is no {prof} profile to take {param} from')
-                j = [k for k, p in enumerate(varied_params) if p[0] == prof and p[1] == 0 and p[2] == param]
-                cols[col] = samples[j[0]][inds] if j else np.full(len(inds), float(ranges[prof][0][param]))
-            
-            #> axis ratio (nfw; hern shares it) for the look-up corrections
-            if len(ranges['nfw']): cols['axisrat'] = samples[jq[0]][inds] if jq else np.full(len(inds), float(ranges['nfw'][0]['axisrat']))
-            return pd.DataFrame(cols)
-        
-        #> redraws the varied params of rejected galaxies (only if a prior input is varied)
-        def redraw(inds):
-            if not uniform: samples[:, inds] = np.array(tmvn.sample(len(inds)))
-            else: samples[:, inds] = np.random.uniform(low=lb, high=ub, size=(len(inds), d)).T
-            return prior_inputs(inds)
-        varied_inputs = [p for p in varied_params if any((not priorDict[v['group']]) and p[0] == v['prof'] and p[1] == 0 and p[2] == v['param']
-                                                         for v in priorLocs.values())]
-        
-        #> sampling (kwargs passed thru; updated w/ the values set here)
-        df = priors.sample_priors(numGals, **(kwargs | {'priorDict': priorDict,                                 # what to draw
-                                                        'redshifts': redshifts,                                 # (numGals, 2) or None
-                                                        'mdef':      mdef,                                      # halo mass definition
-                                                        'df_in':     prior_inputs(np.arange(numGals)),          # values for priors that are off
-                                                        'q_min':     q_min,                                     # axis-ratio prior lower edge
-                                                        'redraw_mass': bool(len(varied_inputs)),                # redraw changes masses
-                                                        'redraw':    redraw if (len(varied_inputs) or jq) else None}))  # redraws rejected galaxies
-
-        #> overwriting redshifts & pix_arc
-        redshifts = df[['zl', 'zs']].to_numpy()
-        pix_arc = df['pix_arc']
-            
+        draws = {'samples': samples,    # (d, numGals), edited in place by redraw
+                 'draw':    draw,       # sampler of every varied param
+                 'lb':      lb}         # lower bounds
+        df, redshifts, pix_arc = sample_from_priors(numGals, 
+                                                    ranges, 
+                                                    varied_params, 
+                                                    draws, 
+                                                    **(kwargs | {'priorDict': priorDict, 
+                                                                 'redshifts': redshifts, 
+                                                                 'mdef': mdef}))
+    
+    #>>># CREATING BPROFS #<<<#
+    
     #> creating batch profiles!
     batch_profiles = [] # each element is a galaxy
     for i in range(numGals):
@@ -339,51 +613,40 @@ def bprofiles(numGals, ranges=paramRanges(), **kwargs):
         ranges['zs'] = redshifts[i][1]
         ranges['pix_arc'] = pix_arc[i]
         
-        #> setting varied params
+        #> varied params
         for j, p in enumerate(varied_params):
             prof, ind, param, _ = p
             ranges[prof][ind][param] = samples[j][i]
-            
-        #> iterating thru priors
-        if any(priorDict.values()):      # if there is at least one prior
-            for key in priorLocs.keys(): # iterating thru each prior
-                if not priorDict[priorLocs[key]['group']]: continue # if not used, continue
-                for prof in ranges[priorLocs[key]['prof']]:
-                    prof[priorLocs[key]['param']] = df.loc[i][priorLocs[key]['sample']]
         
-        # print(ranges, df.loc[i])
-        #> unit conversions
-            
-        #> setting depend params
-        for j, p in enumerate(depend_params):
-            param, dic, name = p
+        #> prior draws (halo/stellar mass, concentration, R_e)
+        if df is not None:
+            for loc in PRIOR_LOCS.values():                # iterating thru each prior
+                if not priorDict[loc['group']]: continue   # if not used, continue
+                for prof in ranges[loc['prof']]: prof[loc['param']] = df.loc[i][loc['sample']]
+        
+        #> depend params (i.e., hern axisrat = 'p01' --> nfw axisrat)
+        for param, dic, name in depend_params:
             dic[param] = names[name][param] # names[dependant_name][dependant_param]
-            
-        #> calculating cosmological params (can save in batch_profiles)
+        
+        #> cosmological params
         ranges['rhoc']    = cosmology.critDensity(ranges['zl'], cosmo=cosmo)              # solMass/kpc^3
         ranges['sigCrit'] = cosmology.sigmaCrit(ranges['zl'], ranges['zs'], cosmo=cosmo)  # solMass/kpc^2
         ranges['angDist'] = cosmology.angDist(0, ranges['zl'], cosmo=cosmo) * 1e3         # kpc
         
-        #> adding calculated params
-        #> nfw: logmass, rhoc(z), c --> radius; rhoc(z), c --> rho0
-        for prof in ranges.get('nfw', []):
-            
-            #> density contrast from the halo mass definition
-            if mdef == 'vir':
-                import priors
-                delta = priors.densityContrast(ranges['zl'], cosmo=cosmo)
-            else:
-                delta = 200.
-            
-            c = prof['concentration']
-            prof['radius'] = (1/c) * ((3. * 10**prof['logmass']) / (delta * 4 * 3.1415926536 * ranges['rhoc']))**(1./3.)
-            prof['rho0'] = 4 * (delta/3.) * (c**3.) / (np.log(1+c) - (c/(1+c))) * ranges['rhoc']
+        #> density contrast from the halo mass definition
+        if mdef == 'vir': delta = cosmology.densityContrast(ranges['zl'], cosmo=cosmo)
+        else: delta = 200.
         
-        #> hern: Re --> r0; logmass, r0 --> normalization
-        for prof in ranges.get('hern', []):
-            prof['radius'] = prof['effrad'] * 0.551 # r0 = re*0.551
-            prof['norm'] = (10**prof['logmass'])/(2.*np.pi*(prof['radius'])**3)  # radius = r0 (NOT RE!!)
-            
+        #> calculated params
+        for prof in ranges.get('nfw', []):  profiles.nfw_params(prof, ranges['rhoc'], delta)    # radius, rho0
+        for prof in ranges.get('hern', []): profiles.hern_params(prof)                          # radius, norm
+        
+        #> galaxy's prior draws (lookup ER, ...; None if no priors)
+        if df is not None: df_i = df.loc[i]
+        else:              df_i = None
+        for prof in ranges.get('subh', []): profiles.subh_params(prof, df_i, ranges, mdef, cosmo) # cone diameter, host mass & concentration (200c)
+        
+        #> appending galaxy
         batch_profiles.append(deepcopy(ranges))
     
     return batch_profiles
@@ -412,7 +675,6 @@ if __name__ == '__main__':
     import plot
     import generate
     
-    import modules.parse as parse
     profiles = paramRanges()
     parse.toJSON('paramRanges-2', profiles)
     
