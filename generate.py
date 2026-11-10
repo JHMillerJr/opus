@@ -648,10 +648,11 @@ if __name__ == '__main__':
     #> test generate
     observables = getObservables(add=['d23'])
     out = gen(numGals=1, numSource=1,
-              priors=False, mult=[], ex=False, subh=True, verbose=True,
+              priors=False, mult=[], ex=False, 
+              subh=True, verbose=True,
               c_scatter_dex=0)
     
-    plot.request(out, ['ccurves'])#, zoom=1.2)
+    plot.request(out, ['caustics'], zoom=8)
     
     #> journal club figures
     # plot.request(out, ['ccurves'], zoom=1.2, naked=True, outFile='ccurves_pres_double')

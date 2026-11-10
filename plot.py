@@ -482,6 +482,58 @@ def caustics(bprof, nph=50, **kwargs):
     return
 
 
+#> plots the fermat potential
+def fermat(bprof, nph=50, **kwargs):
+    
+    #> import
+    import newtlens
+    
+    #> kwargs
+    source  = kwargs.get('source', None)    # source positions [arcsec] (N, 2)
+    images  = kwargs.get('images', None)    # image positions [arcsec]
+    outFile = kwargs.get('outFile', None)   # file name in fig_loc (None = not saved)
+    naked   = kwargs.get('naked', False)    # True = only the plot itself
+    zoom    = kwargs.get('zoom', 1)         # zoom factor
+    levels  = kwargs.get('levels', None)    # number of contour levels
+    
+    #> checking if source is available
+    if source is None: error.phrase('Need source for fermat potential!')
+    
+    #> lens-plane grid
+    pix_arc = bprof['pix_arc']
+    w       = np.arange(-nph, nph, 1, dtype=float) / pix_arc  # arcsec
+    X, Y    = np.meshgrid(w, w)
+
+    #> getting fermat pot
+    fermat_pot = newtlens.fermat(X, Y, source, bprof)
+    
+    #> fermat at saddles
+    if images is not None and len(images[0]) == 5 and levels is None:
+        saddles = images[0][[2,3]]
+        levels = newtlens.fermat(saddles[:,0], saddles[:,1], source, bprof)[0]  
+    else:
+        if levels is None: levels = 50
+
+    #> initializing plot
+    fig, ax = plt.subplots(figsize=(6,6))
+    styleAx(ax, title='Fermat Potential', sky=True)
+    
+    #> plotting!
+    cs = ax.contour(X, Y, fermat_pot, colors='k', alpha=0.5, levels=levels)
+    
+    #> plotting images
+    if images is not None:
+        if len(images.shape) != 3:
+            images = np.array([images])
+        plotImages(ax, images)
+
+        
+    #> zooming, saving, showing & closing
+    finish(fig, ax, outFile=outFile, zoom=zoom, naked_fig=naked)
+    
+    return
+
+
 """ #> REQUESTED PLOTS ===============
 ================================== """
 
@@ -491,7 +543,8 @@ PLOTS = {'kappa':    kappa,
          'deflect':  deflect,
          'mag':      mag,
          'ccurves':  ccurves,
-         'caustics': caustics}
+         'caustics': caustics,
+         'fermat': fermat}
 
 
 #> get the i-th galaxy's output
@@ -536,6 +589,7 @@ def request(out, keys, **kwargs):
         
         #> gets gal info 
         bprof_i, gal_kw = gal_data(out, i)
+        source = gal_kw['source']
         
         #> sources (off by default)
         if source is False: gal_kw.pop('source')
@@ -548,6 +602,7 @@ def request(out, keys, **kwargs):
             fname = None if outFile is None else f'{outFile}_{key}_gal{i}'
             
             #> updating kwargs
+            if key in ['fermat']: gal_kw['source'] = source
             plot_kw = gal_kw | kwargs | {'outFile': fname}
             PLOTS[key](bprof_i, nph=nph, **plot_kw)
     

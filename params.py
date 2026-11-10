@@ -98,7 +98,7 @@ def paramRanges():
              'theta': {'init': 0.0,  'min':-180, 'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
              'add': True}],
     'subh': [ # pyHalo subhalos (see ...)
-            {'sigma_sub':      {'init':  0.3, 'min':  0.0, 'max':  0.2, 'fit': False, 'dist': 'tnorm', 'std': None}, # amplitude of the SHMF at 10^8 solM [# of halos / kpc^2] (will triger automatic scaling from Gannon et al. 2025)
+            {'sigma_sub':      {'init':  0.5, 'min':  0.0, 'max':  0.2, 'fit': False, 'dist': 'tnorm', 'std': None}, # amplitude of the SHMF at 10^8 solM [# of halos / kpc^2] (will triger automatic scaling from Gannon et al. 2025)
              'shmf_log_slope': {'init':-1.93, 'min':-1.96, 'max': -1.9, 'fit': False, 'dist': 'tnorm', 'std': None}, # slope of the SHMF
              'log_mlow':       {'init':  6.0, 'min':  6.0, 'max': 10.0, 'fit': False, 'dist': 'tnorm', 'std': None}, # log base 10 of the minimum halo mass to render
              'log_mhigh':      {'init': 10.0, 'min':  6.0, 'max': 10.0, 'fit': False, 'dist': 'tnorm', 'std': None}, # log base 10 of the maximum halo mass to render
@@ -646,8 +646,33 @@ def bprofiles(numGals, ranges=None, **kwargs):
         else:              df_i = None
         for prof in ranges.get('subh', []): profiles.subh_params(prof, df_i, ranges, mdef, cosmo) # cone diameter, host mass & concentration (200c)
         
+        print(ranges['nfw'])
+        
         #> appending galaxy
         batch_profiles.append(deepcopy(ranges))
+        
+        #> getting subhalo radial profile
+        if i == 0:
+            
+            subhalo = deepcopy(ranges)
+            tnfw = subhalo['tnfw'][0]
+            print(tnfw)
+            for key in tnfw:
+                tnfw[key] = np.array(tnfw[key][2])
+            tnfw['x0'] = np.array(0.0)
+            tnfw['y0'] = np.array(0.0)
+            
+            print(tnfw)
+            
+            subhalo.pop('nfw')
+            subhalo.pop('ms')
+            
+            subhalo.pop('hern')
+            
+            print(subhalo)
+            
+            # import modules.radialprof as radialprof
+            # radialprof.analytic_radialprof([subhalo])
     
     return batch_profiles
 

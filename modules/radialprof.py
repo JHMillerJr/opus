@@ -165,8 +165,8 @@ def analytic_radialprof(bprofiles, **kwargs):
     import profiles
     
     #> kwargs
-    rmin    = kwargs.get('rmin', 0.5)       # inner edge of the fit window [R_eff]
-    rmax    = kwargs.get('rmax', 2.0)       # outer edge of the fit window [R_eff]
+    rmin    = kwargs.get('rmin', 0.001)       # inner edge of the fit window [R_eff]
+    rmax    = kwargs.get('rmax', 10.0)       # outer edge of the fit window [R_eff]
     nr      = kwargs.get('nr', 50)          # number of radii (log-spaced)
     ntheta  = kwargs.get('ntheta', 64)      # number of angles per circle
     plot    = kwargs.get('plot', False)     # plot flag
@@ -187,8 +187,8 @@ def analytic_radialprof(bprofiles, **kwargs):
     for i, b in enumerate(bprofiles):
         
         #> effective radius + center (hernquist profile)
-        hern   = b['hern'][0]
-        R_eff  = (hern['effrad'] / 1000) / cosmology.angDist(0, b['zl']) * u.arc_rad # kpc --> arcsec
+        hern   = b['tnfw'][0]
+        R_eff  = (hern['rs'] / 1000) / cosmology.angDist(0, b['zl']) * u.arc_rad # kpc --> arcsec
         x0, y0 = hern.get('x0', 0.0), hern.get('y0', 0.0)                   # arcsec
         
         #> circles of radius r (log-spaced over the fit window)
@@ -202,10 +202,10 @@ def analytic_radialprof(bprofiles, **kwargs):
         
         #> saving + power-law fit
         r_arc[i], kappa_r[i] = r, kappa.mean(axis=1)
-        gamma[i], norm[i] = radialprof_slope(np.log10(r_arc[i]), np.log10(kappa_r[i]))
+        # gamma[i], norm[i] = radialprof_slope(np.log10(r_arc[i]), np.log10(kappa_r[i]))
     
     #> plotting (first 10 galaxies)
-    if plot:
+    if True:
         
         #> initializing plot
         fig, ax = plt.subplots(1,1,figsize=(6,6))
@@ -218,7 +218,7 @@ def analytic_radialprof(bprofiles, **kwargs):
         for i in range(min(numGals, 10)):
             lr = np.log10(r_arc[i])
             ax.plot(lr, np.log10(kappa_r[i]), lw=4, alpha=0.5, c=f'C{i}')
-            ax.plot(lr, gamma[i]*lr + norm[i], ls=':', lw=2, c=f'C{i}', label=r'$\gamma=$'+f'{gamma[i]:.2f}')
+            # ax.plot(lr, gamma[i]*lr + norm[i], ls=':', lw=2, c=f'C{i}', label=r'$\gamma=$'+f'{gamma[i]:.2f}')
         
         ax.legend(fontsize=fontsize)
         

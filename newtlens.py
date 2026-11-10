@@ -505,7 +505,7 @@ def crit_caustics(xg, yg, bprof, jac=None, pad=2.0):
         #> back-projecting, beta = theta - alpha
         ax, ay = profiles.alpha_points(th[:,0], th[:,1], bprof)          # arcsec
         out[f'{key}crit'] = th                                           # arcsec
-        out[f'{key}caus'] = np.column_stack((th[:,0] - ax, th[:,1] - ay)) # arcsec
+        out[f'{key}caus'] = np.column_stack((th[:,0] - ax, th[:,1] - ay))# arcsec
     
     return out
 
@@ -571,6 +571,24 @@ def caustic_areas(xg, yg, bprof, **kwargs):
             'n_tcurve': caus['n_tcurve'],      # number of tangential curves
             'n_rcurve': caus['n_rcurve'],      # number of radial curves
             'edge':     caus['edge']}          # a curve touches the grid edge
+
+
+""" #> FERMAT =========================
+================================== """
+
+#> calculates the fermat potential
+def fermat(x, y, source, bprof):
+    
+    #> getting lpot
+    lpot = profiles.lpot_points(x, y, bprof) * u.arc_rad**2 # arcsec^2
+    
+    #> getting theta - beta
+    xs_ = source[:,0,None]
+    ys_ = source[:,1,None]
+    
+    #> calculating fermat
+    return np.hypot(x - xs_, y - ys_)**2 / 2 - lpot
+
 
 
 """ #> MAIN ==========================
