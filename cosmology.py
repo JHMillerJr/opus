@@ -162,6 +162,17 @@ def einRadius(logM, zd, zs, cosmo=u.cosmo):
 
     return ER # arcsec
 
+""" #> CONVERSIONS ===================
+================================== """
+
+#> changes kpc to arcsec
+def kpc_to_arcsec(r, zl):
+    return (r / 1000) / angDist(0, zl) * u.arc_rad # kpc --> arcsec
+
+
+""" #> MASS / COLOSSUS ===============
+================================== """
+
 
 #> changes mass and concentration based on a difference in mdef
 def change_mdef(logmass, c, z, mdef_in='vir', mdef_out='200c', cosmo=u.cosmo):

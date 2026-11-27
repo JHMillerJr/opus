@@ -318,7 +318,10 @@ def find_images(xg, yg, bx_g, by_g, srcs, bprof, **kwargs):
 
 
 #> pads (S, j, ...) arrays w/ nans along axis=1 to width w
-def pad(a, w): return np.concatenate([a, np.full((a.shape[0], w - a.shape[1], *a.shape[2:]), np.nan)], axis=1)
+def pad(a, w): 
+    shape = (a.shape[0], w - a.shape[1]) + a.shape[2:]     # (S, w - j, ...)
+    nans  = np.full(shape, np.nan)                         # nan columns
+    return np.concatenate([a, nans], axis=1)               # (S, w, ...)
 
 
 #> merges points of the same source closer than tol
@@ -512,10 +515,12 @@ def crit_caustics(xg, yg, bprof, jac=None, pad=2.0):
 
 #> area of a polygon (shoelace) [arcsec^2]
 def poly_area(p):
-    return 0.5*abs(np.dot(p[:,0], np.roll(p[:,1], -1)) - np.dot(p[:,1], np.roll(p[:,0], -1)))
+    x, y   = p[:,0], p[:,1]                            # arcsec
+    x1, y1 = np.roll(x, -1), np.roll(y, -1)            # next vertex, arcsec
+    return 0.5 * abs(np.dot(x, y1) - np.dot(y, x1))    # arcsec^2
 
 
-#> overlap area of two polygons [arcsec^2] (shapely; fine-grid estimate if shapely is not installed)
+#> overlap area of two polygons [arcsec^2]
 def overlap_area(a, b, n=1000):
     
     #> degenerate polygon (fewer than 4 points) --> no area
@@ -537,28 +542,29 @@ def overlap_area(a, b, n=1000):
 
 #> tangential caustic area [arcsec^2]
 def t_area(caus):
-    return poly_area(caus['tcaus']) if caus['tcaus'] is not None else np.nan
+    if caus['tcaus'] is None: return np.nan
+    return poly_area(caus['tcaus'])
 
 
 #> radial caustic area [arcsec^2]
 def r_area(caus):
-    return poly_area(caus['rcaus']) if caus['rcaus'] is not None else np.nan
+    if caus['rcaus'] is None: return np.nan
+    return poly_area(caus['rcaus'])
 
 
-#> naked-cusp area: tangential caustic outside the radial caustic [arcsec^2] (3-image region)
-#> no radial curve found --> 0 (tangential caustic assumed inside the radial caustic)
+#> naked-cusp area [arcsec^2]
 def nc_area(caus):
     if caus['tcaus'] is None: return np.nan
     if caus['rcaus'] is None: return 0.0
     return max(t_area(caus) - overlap_area(caus['tcaus'], caus['rcaus']), 0.0)
 
 
-#> quad area: tangential caustic inside the radial caustic [arcsec^2] (5-image region)
+#> quad area: tangential caustic inside the radial caustic [arcsec^2]
 def q_area(caus):
     return t_area(caus) - nc_area(caus)
 
 
-#> all caustic areas of one galaxy on a grid [arcsec^2] (+ number of curves, edge flag)
+#> all caustic areas of one galaxy on a grid [arcsec^2]
 def caustic_areas(xg, yg, bprof, **kwargs):
     
     #> curves + caustics

@@ -254,6 +254,20 @@ def cse_lpot(x, y, prof, coeffs, norm_key, angDist, sigCrit):
     return lpot # rad^2
 
 
+""" #> MULT CONVERSIONS ==============
+================================== """
+
+#>
+def keeton03(prof, direction='to'):
+    
+    #> unpacking kwargs
+    m   = prof.get('m', 1)                    # []
+    am  = prof.get('norm', 0.0)               # a_m []
+    gam = prof.get('slope', 2)                # []
+    
+    return
+
+
 """ #> MULTIPOLES ====================
 ================================== """
 
@@ -269,7 +283,12 @@ def mult_frame(x, y, prof):
     th  = prof.get('theta', 0.0) * np.pi/180  # deg --> rad
     
     #> declarations
-    k = -am/m                                 # -a_m/m
+    if gam == m:
+        k = 0
+        import error
+        error.highlight(f'For multipoles, gamma != m: {gam}={m}')
+    else:
+        k = am / (gam**2 - m**2)              # keeton 2003 convention
     
     #> shifting points
     Xr = x - x0                               # arcsec

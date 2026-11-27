@@ -583,19 +583,22 @@ def gen(**kwargs):
     if pix_arc is None:                        # autoscaled if drawing from priors
         pix_arc = paramRanges['pix_arc']       # if not supplied, revert to paramRanges default
     
-    #> galaxies
-    bprofiles   = params.bprofiles(**(kwargs | {'numGals':   numGals,                   # number of galaxies
-                                                'ranges':    paramRanges,               # galaxy params
-                                                'pix_arc':   np.full(numGals, pix_arc), # pix/arcsec
-                                                'redshifts': redshifts,                 # (numGals, 2) or None
-                                                'priorDict': priorDict,                 # what to draw from priors
-                                                'selDict':   selDict,                   # selection effects
-                                                'nph':       nph,                       # half pixel grid width (autoscaling)
-                                                'seed':      seed,                      # random seed
-                                                'cosmo':     cosmo}))                   # cosmology
+    #> galaxies (supplied, otherwise drawn)
+    bprofiles = kwargs.get('bprofiles', None)
+    if bprofiles is None:
+        bprofiles   = params.bprofiles(**(kwargs | {'numGals':   numGals,                   # number of galaxies
+                                                    'ranges':    paramRanges,               # galaxy params
+                                                    'pix_arc':   np.full(numGals, pix_arc), # pix/arcsec
+                                                    'redshifts': redshifts,                 # (numGals, 2) or None
+                                                    'priorDict': priorDict,                 # what to draw from priors
+                                                    'selDict':   selDict,                   # selection effects
+                                                    'nph':       nph,                       # half pixel grid width (autoscaling)
+                                                    'seed':      seed,                      # random seed
+                                                    'cosmo':     cosmo}))                   # cosmology
+    numGals = len(bprofiles) # number of galaxies (supplied or drawn)
     
     #> removing keys passed not in kwargs
-    popKeys = ['numGals', 'numSource', 'nph', 'rng']
+    popKeys = ['numGals', 'numSource', 'nph', 'rng', 'bprofiles']
     for key in popKeys:
         if kwargs.get(key, None) is not None:
             kwargs.pop(key)
@@ -640,19 +643,28 @@ if __name__ == '__main__':
     
     import plot
     import params
+    import modules.radialprof as radialprof
     
     paramRanges = params.paramRanges()
     paramRanges['nfw'][0]['axisrat']['fit'] = True
     paramRanges['nfw'][0]['axisrat']['std'] = 0.01
     
+    
+    
     #> test generate
     observables = getObservables(add=['d23'])
     out = gen(numGals=1, numSource=1,
               priors=False, mult=[], ex=False, 
-              subh=True, verbose=True,
-              c_scatter_dex=0)
+              subh=False, verbose=True,
+              c_scatter_dex=0,
+              redshifts=(0.5, 1.0))
     
-    plot.request(out, ['caustics'], zoom=8)
+    print(out.keys())
+    
+    
+    # radialprof.analytic_radialprof(out['bprofiles'])#, profs='nfw')#,subhalo=1)
+    
+    # plot.request(out, ['caustics'], zoom=8)
     
     #> journal club figures
     # plot.request(out, ['ccurves'], zoom=1.2, naked=True, outFile='ccurves_pres_double')

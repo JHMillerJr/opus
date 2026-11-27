@@ -646,33 +646,8 @@ def bprofiles(numGals, ranges=None, **kwargs):
         else:              df_i = None
         for prof in ranges.get('subh', []): profiles.subh_params(prof, df_i, ranges, mdef, cosmo) # cone diameter, host mass & concentration (200c)
         
-        print(ranges['nfw'])
-        
         #> appending galaxy
         batch_profiles.append(deepcopy(ranges))
-        
-        #> getting subhalo radial profile
-        if i == 0:
-            
-            subhalo = deepcopy(ranges)
-            tnfw = subhalo['tnfw'][0]
-            print(tnfw)
-            for key in tnfw:
-                tnfw[key] = np.array(tnfw[key][2])
-            tnfw['x0'] = np.array(0.0)
-            tnfw['y0'] = np.array(0.0)
-            
-            print(tnfw)
-            
-            subhalo.pop('nfw')
-            subhalo.pop('ms')
-            
-            subhalo.pop('hern')
-            
-            print(subhalo)
-            
-            # import modules.radialprof as radialprof
-            # radialprof.analytic_radialprof([subhalo])
     
     return batch_profiles
 

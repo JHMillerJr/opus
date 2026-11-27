@@ -7,6 +7,7 @@
 
 #> standard imports
 import numpy as np
+from copy import deepcopy
 import pandas as pd
 import matplotlib.pyplot as plt
 from scipy.interpolate import RectBivariateSpline as spline
@@ -21,6 +22,17 @@ fontsize = 15
 labelpad = 10
 fig_loc = 'figures/'
 dpi = 600
+
+
+""" #> DECLARATIONS ==================
+================================== """
+
+#> profile keys for params
+PROF_KEYS = ['nfw', 'hern', 'mult', 'ex', 'tnfw', 'ms']
+
+#> non-profile keys of ranges
+GLOBAL_KEYS = ['zl', 'zs', 'pix_arc', 'angDist', 'sigCrit']
+
 
 
 """ #> RADIAL PROF FIT ===============
@@ -165,31 +177,83 @@ def analytic_radialprof(bprofiles, **kwargs):
     import profiles
     
     #> kwargs
-    rmin    = kwargs.get('rmin', 0.001)       # inner edge of the fit window [R_eff]
-    rmax    = kwargs.get('rmax', 10.0)       # outer edge of the fit window [R_eff]
+    rmin    = kwargs.get('rmin', 0.001)     # inner edge of the fit window [R_eff]
+    rmax    = kwargs.get('rmax', 10.0)      # outer edge of the fit window [R_eff]
     nr      = kwargs.get('nr', 50)          # number of radii (log-spaced)
     ntheta  = kwargs.get('ntheta', 64)      # number of angles per circle
-    plot    = kwargs.get('plot', False)     # plot flag
+    plot    = kwargs.get('plot', True)      # plot flag
     outFile = kwargs.get('outFile', None)   # where to save file
+    profs   = kwargs.get('profs', None)     # what profiles to include (None=all)
+    fit     = kwargs.get('fit', False)      # if to fit the radial density profile
+    subhalo = kwargs.get('subhalo', 0)      # index of subhalo to use
+    
+    #> adjusting plot
+    if outFile is not None: plot = True
     
     #> one galaxy --> list
     if isinstance(bprofiles, dict): bprofiles = [bprofiles]
+    
+    #> checking requested profiles exist (one name or a list)
+    if profs is not None:
+        profs = list(np.atleast_1d(profs))
+        bad   = [p for p in profs if p not in PROF_KEYS]
+        if len(bad) > 0: error.phrase(f'The prof(s) {bad} do not exist. These exist: {PROF_KEYS}')
     numGals = len(bprofiles)
     
     #> declarations
-    th      = np.linspace(0, 2*np.pi, ntheta, endpoint=False)               # rad
-    r_arc   = np.zeros((numGals, nr))                                        # arcsec
-    kappa_r = np.zeros((numGals, nr))                                        # --
-    gamma   = np.zeros(numGals)                                              # slope of log kappa vs log r
-    norm    = np.zeros(numGals)                                              # intercept
+    th      = np.linspace(0, 2*np.pi, ntheta, endpoint=False)   # rad
+    r_arc   = np.zeros((numGals, nr))                           # arcsec
+    kappa_r = np.zeros((numGals, nr))                           # --
+    gamma   = np.zeros(numGals)                                 # slope of log kappa vs log r
+    norm    = np.zeros(numGals)                                 # intercept
     
     #> iterating thru galaxies
     for i, b in enumerate(bprofiles):
         
-        #> effective radius + center (hernquist profile)
-        hern   = b['tnfw'][0]
-        R_eff  = (hern['rs'] / 1000) / cosmology.angDist(0, b['zl']) * u.arc_rad # kpc --> arcsec
-        x0, y0 = hern.get('x0', 0.0), hern.get('y0', 0.0)                   # arcsec
+        #> copying
+        b = deepcopy(b)
+        
+        #> adjusting if requesting specific profiles
+        if profs is not None:
+                
+            #> removing other keys
+            keys = list(b.keys())
+            for key in keys:
+                if key not in profs and key not in GLOBAL_KEYS:
+                    b.pop(key)
+            
+            #> keeping indexed subhalo
+            if 'tnfw' in profs:
+                tnfw = b['tnfw'][0]
+                n_sub = len(tnfw['x0'])
+                if subhalo >= n_sub: error.phrase(f'subhalo = {subhalo}, but there are only {n_sub} subhalos')
+                for key in tnfw: tnfw[key] = tnfw[key][subhalo:subhalo+1]
+                    
+            #> adjusting origin & radius
+            if 'hern' in profs:
+                x0 = b['hern'][0].get('x0', 0.0)
+                y0 = b['hern'][0].get('y0', 0.0)
+                R_eff = cosmology.kpc_to_arcsec(b['hern'][0]['radius'], b['zl'])
+            elif 'nfw' in profs:
+                x0 = b['nfw'][0].get('x0', 0.0)
+                y0 = b['nfw'][0].get('y0', 0.0)
+                R_eff = cosmology.kpc_to_arcsec(b['nfw'][0]['radius'], b['zl'])
+            elif 'tnfw' in profs:
+                x0 = tnfw['x0'][0]
+                y0 = tnfw['y0'][0]
+                R_eff = cosmology.kpc_to_arcsec(tnfw['rs'][0], b['zl'])
+            else: error.phrase(f'profs = {profs} needs nfw, hern or tnfw (sets the center & radius)')
+
+        else: # uses all given if 
+            
+            #> getting radius and center of hernquist
+            hern  = b['hern'][0]
+            R_eff = cosmology.kpc_to_arcsec(hern['radius'], b['zl'])
+            x0 = hern.get('x0', 0.0)
+            y0 = hern.get('y0', 0.0)
+            
+        
+        #>>># CALCULATES R_PROF #<<<#
         
         #> circles of radius r (log-spaced over the fit window)
         r = R_eff * np.logspace(np.log10(rmin), np.log10(rmax), nr)          # arcsec
@@ -202,10 +266,16 @@ def analytic_radialprof(bprofiles, **kwargs):
         
         #> saving + power-law fit
         r_arc[i], kappa_r[i] = r, kappa.mean(axis=1)
-        # gamma[i], norm[i] = radialprof_slope(np.log10(r_arc[i]), np.log10(kappa_r[i]))
+        if fit: gamma[i], norm[i] = radialprof_slope(np.log10(r_arc[i]), np.log10(kappa_r[i]))
     
     #> plotting (first 10 galaxies)
-    if True:
+    if plot:
+        
+        #> imports
+        import matplotlib.ticker as ticker
+        
+        #> declarations
+        tick_width = 1
         
         #> initializing plot
         fig, ax = plt.subplots(1,1,figsize=(6,6))
@@ -218,9 +288,15 @@ def analytic_radialprof(bprofiles, **kwargs):
         for i in range(min(numGals, 10)):
             lr = np.log10(r_arc[i])
             ax.plot(lr, np.log10(kappa_r[i]), lw=4, alpha=0.5, c=f'C{i}')
-            # ax.plot(lr, gamma[i]*lr + norm[i], ls=':', lw=2, c=f'C{i}', label=r'$\gamma=$'+f'{gamma[i]:.2f}')
+            if fit: ax.plot(lr, gamma[i]*lr + norm[i], ls=':', lw=2, c=f'C{i}', label=r'$\gamma=$'+f'{gamma[i]:.2f}')
         
-        ax.legend(fontsize=fontsize)
+        #> adjusting tick width
+        ax.xaxis.set_major_locator(ticker.MultipleLocator(tick_width))
+        ax.yaxis.set_major_locator(ticker.MultipleLocator(tick_width))
+        # ax.xaxis.set_major_locator(ticker.MultipleLocator(tick_width/2))
+        # ax.yaxis.set_major_locator(ticker.MultipleLocator(tick_width/2))
+        
+        if fit: ax.legend(fontsize=fontsize)
         
         #> saving and closing
         if outFile is not None: 
@@ -261,7 +337,7 @@ def batchRadialProfs(folder, **kwargs):
     R_effs = np.array(R_effs)
     
     #> calculating power-law slopes (analytic, circle sampling)
-    _, _, gamma, _ = analytic_radialprof(bprofiles, **(kwargs | {'plot': False}))
+    _, _, gamma, _ = analytic_radialprof(bprofiles, **(kwargs | {'plot': False, 'fit': True}))
     slopes = gamma[:,None]
         
     #> plotting
