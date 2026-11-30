@@ -979,20 +979,23 @@ if __name__ == '__main__':
     import params
     
     #> declarations
-    numgals = 10
+    numgals = 1000
     np.random.seed(13)
     
     #> each step on its own
-    redshifts = draw_redshifts(numgals)                                  # (zl, zs)
+    # redshifts = draw_redshifts(numgals)                                  # (zl, zs)
+    redshifts = np.tile([0.5, 2], numgals).reshape(numgals, 2)
     nfw       = draw_nfw(redshifts[:,0], mdef='vir')                     # log10_M_vir, c_vir
     hern      = draw_hern(10**nfw['log10_M_vir'], redshifts[:,0])        # log10_M_star, R_eff, nsigs
     df        = pd.DataFrame(redshifts, columns=['zl', 'zs']).join(nfw).join(hern)
     df        = autoscale(df, nph=50, selDict=params.getSelDict())       # ER, pix_arc, sel
-    print(df.to_string())
+    print(df[ abs(df['ER'] - 1) < 0.05].to_string())
+    # print(df.to_string())
+    
     
     #> everything together
-    df = sample_priors(numgals, priorDict=params.getPriorDict(all=True), nph=50, seed=13)
-    print(df.to_string())
+    # df = sample_priors(numgals, priorDict=params.getPriorDict(all=True), nph=50, seed=13)
+    # print(df.to_string())
     
     # end
 # thank

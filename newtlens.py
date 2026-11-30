@@ -596,6 +596,12 @@ def fermat(x, y, source, bprof):
     return np.hypot(x - xs_, y - ys_)**2 / 2 - lpot
 
 
+""" #> EINSTEIN RADIUS ===============
+================================== """
+
+#> ER calcualted from area of tangential cc
+def ER_TCC(xg, yg, lamt):
+    return np.sqrt(tcrit_area(xg, yg, lamt) / np.pi)
 
 """ #> MAIN ==========================
 ================================== """

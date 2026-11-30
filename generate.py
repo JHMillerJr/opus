@@ -491,7 +491,7 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
     
     #> einstein radius from the tangential critical curve area (area = pi ER^2) [arcsec]
     if kwargs.get('ER', False) or kwargs.get('ER_slope', False):
-        er_cc = np.sqrt(newtlens.tcrit_area(xg, yg, lamt) / np.pi)
+        er_cc = newtlens.ER_TCC(xg, yg, lamt)
     
     #> einstein radius [arcsec]: (0) mean distance of the 4 outer images to the lens center (quads), (1) root of the tangential critical curve area / pi
     if kwargs.get('ER', False):
@@ -646,25 +646,32 @@ if __name__ == '__main__':
     import modules.radialprof as radialprof
     
     paramRanges = params.paramRanges()
-    paramRanges['nfw'][0]['axisrat']['fit'] = True
-    paramRanges['nfw'][0]['axisrat']['std'] = 0.01
-    
-    
+    paramRanges['nfw'][0]['axisrat']['init'] = 0.7
+    # paramRanges['mult'][2]['slope']['init'] = 2
+    # paramRanges['nfw'][0]['axisrat']['std'] = 0.01
     
     #> test generate
     observables = getObservables(add=['d23'])
     out = gen(numGals=1, numSource=1,
-              priors=False, mult=[], ex=False, 
-              subh=False, verbose=True,
+              paramRanges=paramRanges,
+              priors=True, mult=[1], ex=False, 
+              subh=True, verbose=True,
               c_scatter_dex=0,
-              redshifts=(0.5, 1.0))
+              redshifts=(0.5, 2.0), seed=12, ER=True)
     
     print(out.keys())
     
+    #print(out['ER'])
+
+    #> calculating mass    
+    bprof = out['bprofiles'][0]
+    shmf     = radialprof.subhalo_mass_frac(bprof, radius='ER', nph=50)
+    
+    print(shmf)
     
     # radialprof.analytic_radialprof(out['bprofiles'])#, profs='nfw')#,subhalo=1)
     
-    # plot.request(out, ['caustics'], zoom=8)
+    plot.request(out, ['caustics'], zoom=1)
     
     #> journal club figures
     # plot.request(out, ['ccurves'], zoom=1.2, naked=True, outFile='ccurves_pres_double')

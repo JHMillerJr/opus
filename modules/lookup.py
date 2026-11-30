@@ -293,7 +293,7 @@ def pixel_scale(ER, nph=50, r_pix_percentage=0.5):
 
 
 #> selection (selDict from params.getSelDict, otherwise the older sel_res / sel_slcs kwargs)
-def selection(ER, p_quad, **kwargs):
+def selection(ERs, p_quad, **kwargs):
 
     #> kwargs
     ER_resolution = kwargs.get('ER_resolution', 0.15)
@@ -305,17 +305,17 @@ def selection(ER, p_quad, **kwargs):
 
     #> no selection
     if not sel_res and not sel_slcs:
-        return np.ones(len(ER), dtype=bool)
+        return np.ones(len(ERs), dtype=bool)
 
     #> selection effects
     if sel_res and sel_slcs:
-        return ((ER >= ER_resolution) & np.isfinite(ER) &
-                (np.random.random(len(ER)) < p_quad))
+        return ((ERs >= ER_resolution) & np.isfinite(ERs) &
+                (np.random.random(len(ERs)) < p_quad))
 
     if sel_res and not sel_slcs:
-        return ((ER >= ER_resolution) & np.isfinite(ER))
+        return ((ERs >= ER_resolution) & np.isfinite(ERs))
 
-    return (np.random.random(len(ER)) < p_quad)
+    return (np.random.random(len(ERs)) < p_quad)
 
 
 """ #> FIRST LOOK ====================

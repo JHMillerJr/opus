@@ -257,15 +257,58 @@ def cse_lpot(x, y, prof, coeffs, norm_key, angDist, sigCrit):
 """ #> MULT CONVERSIONS ==============
 ================================== """
 
-#>
-def keeton03(prof, direction='to'):
+#> oh 2025 conversions
+def oh25(prof, direction='from', **kwargs):
     
     #> unpacking kwargs
-    m   = prof.get('m', 1)                    # []
-    am  = prof.get('norm', 0.0)               # a_m []
-    gam = prof.get('slope', 2)                # []
+    am    = prof.get('norm', 0.0)             # a_m/a or a_m
+    gam   = prof.get('slope', 2)              # []
+    th    = prof.get('theta', 0.0)            # deg
+    th_E  = kwargs.get('theta_E', 1.0)        # SIE einstein radius [arcsec]
+    q     = kwargs.get('axisrat', 1.0)        # SIE axis ratio
+    th_st = kwargs.get('theta_host', 0.0)     # host position angle [deg]
     
-    return
+    #> declarations
+    th0 = th_E / np.sqrt(q)                   # arcsec
+    fac = th0**(2 - gam)                      # arcsec^(2-gam)
+    
+    #> oh25 --> opus
+    if direction == 'from': return prof | {'norm': am*fac, 'theta': th_st + th}
+    
+    #> opus --> oh25
+    return prof | {'norm': am/fac, 'theta': th - th_st}
+
+
+#> MULT: oh25 --> opus norm + theta
+def mult_params(prof, df, host):
+    
+    #> modules
+    import modules.error as error
+    
+    #> host center
+    if host is not None: prof |= {'x0': host['x0'], 'y0': host['y0']}
+    
+    #> host position angle
+    if host is not None: th_st = host['theta'] # deg
+    else:                th_st = 0.0           # deg
+    
+    #> m=1: host angle only (no oh25)
+    if prof.get('m', 1) == 1: 
+        prof['theta'] = th_st + prof.get('theta', 0.0)        # deg
+        return prof
+    
+    #> no lookup ER
+    if df is None and prof.get('slope', 2) != 2: 
+        error.phrase('oh25 conversion with slope != 2 needs the lookup ER (priors on)')
+    
+    #> declarations
+    th_E  = df['ER'] if df is not None else 1.0               # arcsec
+    q     = host['axisrat'] if host is not None else 1.0
+    
+    #> converting
+    prof |= oh25(prof, 'from', theta_E=th_E, axisrat=q, theta_host=th_st)
+    
+    return prof
 
 
 """ #> MULTIPOLES ====================
@@ -285,7 +328,7 @@ def mult_frame(x, y, prof):
     #> declarations
     if gam == m:
         k = 0
-        import error
+        import modules.error as error
         error.highlight(f'For multipoles, gamma != m: {gam}={m}')
     else:
         k = am / (gam**2 - m**2)              # keeton 2003 convention

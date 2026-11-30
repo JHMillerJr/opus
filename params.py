@@ -31,10 +31,10 @@ PRIOR_LOCS = {'hmf' : {'prof':  'nfw', 'param':       'logmass', 'sample':  'log
               'msr' : {'prof': 'hern', 'param':        'effrad', 'sample':        'R_eff', 'group': 'hern'},}
 
 #> non-profile keys of ranges
-GLOBAL_KEYS = ['zl', 'zs', 'pix_arc']
+GLOBAL_KEYS = ['zl', 'zs', 'pix_arc', 'sigCrit', 'angDist']
 
 #> non-param keys of profiles
-META_KEYS = ['add', 'm', 'name']
+META_KEYS = ['add', 'm', 'name', 'host']
 
 #> sampling distributions for varied params
 #  'dist': truncated normal, normal, truncated log10normal, log10normal, uniform
@@ -49,53 +49,55 @@ def paramRanges():
     
     #> profiles
     ranges = {
-        
     'zl': 0.5,     # lens redshift
-    'zs': 1.0,     # source redshift
-    'pix_arc': 60, # pix/arc conversion
+    'zs': 2.0,     # source redshift
+    'pix_arc': 25, # pix/arc conversion
     'nfw': [ # nfw
            {'name': 'p01',
             'x0':            {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
             'y0':            {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
-            'logmass':       {'init':   13, 'min':  10, 'max': 14, 'fit': False, 'dist': 'tnorm', 'std': None},   # log_10(M) [solMass]
+            'logmass':       {'init': 13.2, 'min':  10, 'max': 14, 'fit': False, 'dist': 'tnorm', 'std': None},   # log_10(M) [solMass]
             'concentration': {'init':    7, 'min':   2, 'max': 10, 'fit': False, 'dist': 'tnorm', 'std': None},   # concentration []
-            'axisrat':       {'init': 0.85, 'min': 0.5, 'max':0.95,'fit': False, 'dist': 'tnorm', 'std': None},   # axis ratio []
+            'axisrat':       {'init': 0.70, 'min': 0.5, 'max':0.95,'fit': False, 'dist': 'tnorm', 'std': None},   # axis ratio []
             'theta':         {'init':  0.0, 'min': 0.0, 'max':90.0,'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
             'add': True}],
     'hern': [ # hern
             {'name': 'p02',
              'x0':      {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},  # x center of profile 
              'y0':      {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},  # y center of profile
-             'logmass': {'init': 11.1, 'min':   8, 'max': 12, 'fit': False, 'dist': 'tnorm', 'std': None},  # log_10(M) [solMass]
+             'logmass': {'init': 11.3, 'min':   8, 'max': 12, 'fit': False, 'dist': 'tnorm', 'std': None},  # log_10(M) [solMass]
              'effrad':  {'init':    5, 'min': 0.5, 'max': 10, 'fit': False, 'dist': 'tnorm', 'std': None},  # R_E; effective radius [kpc]
              'axisrat': {'init':'p01', 'min': 0.5, 'max':0.95,'fit': False, 'dist': 'tnorm', 'std': None},  # axis ratio []
              'theta':   {'init':  0.0, 'min':-180, 'max':180, 'fit': False, 'dist': 'tnorm', 'std': None},  # position angle [deg]
              'add': True}],
     'mult': [ # multipoles
             {'m': 1,  # m num
-             'x0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
-             'y0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
+             'host':  'p02',  # attached profile (uses x0, y0, and theta ref; None=no ref, x-axis=theta zero point)
+             'x0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
+             'y0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
              'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
              'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False, 'dist': 'tnorm', 'std': None},   # slope []
              'theta': {'init':  0.0, 'min': 0.0, 'max':  90, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
              'add': True},
             {'m': 3,  # m num
-             'x0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
-             'y0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
+             'host':  'p02',  # attached profile (uses x0, y0, and theta ref; None=no ref, x-axis=theta zero point)
+             'x0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
+             'y0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
              'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
              'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False, 'dist': 'tnorm', 'std': None},   # slope []
              'theta': {'init':  0.0, 'min': -180,'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
              'add': True},
             {'m': 4,  # m num
-             'x0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
-             'y0':    {'init':'p02', 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
+             'host':  'p02',  # attached profile (uses x0, y0, and theta ref; None=no ref, x-axis=theta zero point)
+             'x0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
+             'y0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
              'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
              'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False, 'dist': 'tnorm', 'std': None},   # slope []
              'theta': {'init':  0.0, 'min': -180,'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
              'add': True}],
     'ex':   [ # ex shear
             {'norm':  {'init': 1e-2, 'min': 0.0, 'max':0.03, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
-             'theta': {'init': 0.0,  'min':-180, 'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
+             'theta': {'init': 0.0,  'min': 0.0, 'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
              'add': True}],
     'subh': [ # pyHalo subhalos (see ...)
             {'sigma_sub':      {'init':  0.5, 'min':  0.0, 'max':  0.2, 'fit': False, 'dist': 'tnorm', 'std': None}, # amplitude of the SHMF at 10^8 solM [# of halos / kpc^2] (will triger automatic scaling from Gannon et al. 2025)
@@ -114,7 +116,6 @@ def paramRanges():
              'subhalo_spatial_distribution': 'UNIFORM',                        # subhalo spatial distribution ('UNIFORM' or 'PROJECTED_NFW' w/ r_tidal)
              'r_tidal':  None,                                                 # core size which is the % of halo scale radius (only used w/ PROJECTED_NFW)
              'add': False}],
-    
     }
     
     return ranges
@@ -124,6 +125,7 @@ def profile_names(ranges):
     names = {}
     for profile in ranges:                  # each profile (nfw, etc.)
         if profile in GLOBAL_KEYS: continue # skipping redshifts & conversion
+        if not isinstance(ranges[profile], list): continue
         for dic in ranges[profile]:         # each dic in profile array
             if 'name' in dic: names[dic['name']] = dic
     return names
@@ -647,7 +649,13 @@ def bprofiles(numGals, ranges=None, **kwargs):
         for prof in ranges.get('subh', []): profiles.subh_params(prof, df_i, ranges, mdef, cosmo) # cone diameter, host mass & concentration (200c)
         
         #> appending galaxy
-        batch_profiles.append(deepcopy(ranges))
+        gal   = deepcopy(ranges)
+        names = profile_names(gal)
+        for prof in gal.get('mult', []):
+            host = prof.get('host', None)
+            if host is not None and host not in names: error.phrase(f'multipole host {host} is not added')
+            profiles.mult_params(prof, df_i, names.get(host))
+        batch_profiles.append(gal)
     
     return batch_profiles
 

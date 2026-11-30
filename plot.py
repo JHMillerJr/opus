@@ -821,7 +821,7 @@ def bprof(bprofiles=None, csv_fileName='',
     
     #> parsing keys we don't care about
     parseKey = ['add', 'slope', 'x0', 'y0', 
-                'mult3_theta', 'mult4_theta', 'name', '_m',
+                'mult3_theta', 'mult4_theta', 'name', 'host', '_m',
                 'rhoc', 'sigCrit', 'angDist', 'rho0', 'radius',
                 'hern_norm', 'hern_theta']
     for key in parseKey:
