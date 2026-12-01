@@ -380,6 +380,22 @@ def caustic_points(xg, yg, bprof, lamt):
     return np.column_stack((tx - ax, ty - ay)) # arcsec
 
 
+#> tangential caustic of a galaxy
+def tcaustic(bprof, nph=100):
+    
+    #> lens-plane grid
+    w = np.arange(-nph, nph, 1, dtype=float) / bprof['pix_arc'] # arcsec
+    xg, yg = np.meshgrid(w, w)
+    
+    #> tangential eigenvalue
+    _, _, axx, axy, ayx, ayy = profiles.alpha_jac_points(xg, yg, bprof)
+    kappa = 0.5*(axx + ayy)
+    gamma = np.hypot(0.5*(axx - ayy), 0.5*(axy + ayx))
+    lamt  = 1 - kappa - gamma
+    
+    return caustic_points(xg, yg, bprof, lamt) # arcsec
+
+
 #> area enclosed by the tangential critical curve (longest lamt = 0 contour) [arcsec^2]
 def tcrit_area(xg, yg, lamt):
     
@@ -603,6 +619,33 @@ def fermat(x, y, source, bprof):
 def ER_TCC(xg, yg, lamt):
     return np.sqrt(tcrit_area(xg, yg, lamt) / np.pi)
 
+def ER_bprof(bprof, **kwargs):
+    
+    #> unpacking kwargs
+    nph_ref = kwargs.get('nph_ref', 50)       # nph of bprof's pix_arc
+    nph_ER  = kwargs.get('nph_ER',  50)       # nph for the einstein radius
+    origin  = kwargs.get('origin', None)      # disk center [arcsec]
+    if origin is None: origin = (bprof['hern'][0]['x0'], bprof['hern'][0]['y0'])
+    
+    #> coarse grid
+    pix_ER = bprof['pix_arc'] * nph_ER / nph_ref # pix/arcsec
+    wc     = np.arange(-nph_ER, nph_ER, 1, dtype=float) / pix_ER
+    xc, yc = np.meshgrid(wc + origin[0], wc + origin[1])
+    
+    #> getting alpha and jac points
+    _, _, axx, axy, ayx, ayy = profiles.alpha_jac_points(xc, yc, bprof)
+    
+    #> kappa, gamma, and lamt
+    kappa  = 0.5*(axx + ayy)
+    gamma1 = 0.5*(axx - ayy)
+    gamma2 = 0.5*(axy + ayx)
+    lamt   = 1 - kappa - np.hypot(gamma1, gamma2)
+    
+    #> einstein radius
+    ER = ER_TCC(xc, yc, lamt) # arcsec
+    
+    return ER
+
 """ #> MAIN ==========================
 ================================== """
 
@@ -615,4 +658,4 @@ if __name__ == '__main__':
     
     
     # end
-# thank
+# thank

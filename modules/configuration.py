@@ -28,6 +28,54 @@ keys = {'t12': r'$\mathbf{\theta_{12}}$', 't23': r'$\mathbf{\theta_{23}}$', 't34
 
 
 
+""" #> LOADING =======================
+================================== """
+
+#> loads the quads of a generate.save() folder (or a bin folder holding one)
+def load_quads(dirPath, **kwargs):
+    
+    #> imports
+    import glob
+    import order
+    import modules.parse as parse
+    import modules.error as error
+    import modules.geometry as geometry
+    
+    #> unpacking kwargs
+    observables = kwargs.get('observables', ['t12', 't23', 't34', 'd2/d1', 'd3/d1', 'd4/d1', 'dt23'])
+    verbose     = kwargs.get('verbose', False)
+    
+    #> bin folder --> data folder
+    if len(glob.glob(os.path.join(dirPath, '*.npy'))) == 0:
+        subDirs = sorted(d for d in glob.glob(os.path.join(dirPath, '*')) if os.path.isdir(d))
+        if len(subDirs) != 1: error.phrase(f'{dirPath} should hold one data folder, found {len(subDirs)}')
+        dirPath = subDirs[0]
+    
+    #> loading data
+    data = parse.load(dirPath, verbose=verbose)
+    
+    #> keeping quads
+    quad = (np.asarray(data['nims']) == 5)
+    ims  = data['images'][quad][:,:5]
+    srcs = data['srcs'][quad]
+    
+    #> morphological order
+    mims = order.morph_order(ims)
+    
+    #> observables
+    obs = geometry.quad_obs(mims, observables)
+    df  = pd.DataFrame(obs, columns=observables)
+    
+    #> sources
+    df['xs'] = srcs[:,0]
+    df['ys'] = srcs[:,1]
+    
+    #> checking for nans
+    if df.isna().any().any(): error.phrase(f'NAN found while trying to load {dirPath}!')
+    
+    return df, data
+
+
 """ #> PLOTTING ======================
 ================================== """
 
@@ -100,7 +148,7 @@ def angleQuad(angles, **kwargs):
     
     #> legend
     ax.legend(loc='lower center', bbox_to_anchor=(0.5, -0.15), ncol=3)
-    plt.savefig('./figures/'+name+'_angles.png', bbox_inches='tight', dpi=200)
+    if name is not None: plt.savefig('./figures/'+name+'_angles.png', bbox_inches='tight', dpi=200)
     plt.show()
     plt.close()
     
@@ -111,7 +159,7 @@ def angleQuad(angles, **kwargs):
 def angleQuads(df, sort_value, **kwargs):
 
     #> other info/ fields
-    lens = kwargs.get('lens', None)
+    bprof = kwargs.get('bprof', None)
     names = kwargs.get('names', None)
     
     #> sorting
@@ -120,7 +168,7 @@ def angleQuads(df, sort_value, **kwargs):
     cmap = LinearSegmentedColormap.from_list("my_map", ["blue", "red"])
     norm = Normalize(vmin=sort_values.min(), vmax=sort_values.max())
     sources = df[['xs', 'ys']].to_numpy()
-    angles= df.to_numpy(dtype=np.float64)
+    angles = df[['t12', 't23', 't34']].to_numpy(dtype=np.float64)
     
     #> redefining the angles for printing
     angles = np.asarray(angles)
@@ -181,26 +229,21 @@ def angleQuads(df, sort_value, **kwargs):
             ax.scatter(0, 0, marker='+', c='k')
             
             #> plotting end cases
-            for i in [0, x.shape[0]-1]:
+            for k in [0, x.shape[0]-1]:
                 for j in range(x.shape[1]):
-                    xi = x[i, j]
-                    yi = y[i, j]
-                    ax.plot((0, xi), (0, yi), lw=2, c=cmap(norm(i)), ls=':')
+                    xi = x[k, j]
+                    yi = y[k, j]
+                    ax.plot((0, xi), (0, yi), lw=2, c=cmap(norm(sort_values[k])), ls=':')
                     
         #> source plane
         if i == 1:
             
-            #> unpacking data
-            gridx, gridy, delx, dely, gamma = lens
-            
-            #> getting caustics
-            dcaustic, ocaustic = lensing.caustics(gridx, gridy, 
-                                                  delx, dely, 
-                                                  pix_arc=60)
+            #> getting tangential caustic
+            import newtlens
+            tcaus = newtlens.tcaustic(bprof)
             
             #> plotting diamond
-            for line in dcaustic: ax.plot(*line.xy, c='k', ls=':')
-            # for line in ocaustic: ax.plot(*line.xy, c='r')
+            if tcaus is not None: ax.plot(tcaus[:,0], tcaus[:,1], c='k', ls=':')
             
             #> plotting sources
             source_cvals = sort_values[:len(sources)]  # or a proper mapping if needed
@@ -240,7 +283,7 @@ def configPlane(angles, **kwargs):
     #> declarations
     sort_value = 't34'
     x_value = 'dt1'
-    y_value = 'dt3'
+    y_value = 'dt2_t12'
     x = angles[x_value]
     y = angles[y_value]
     sort_values = angles[sort_value]
@@ -293,7 +336,7 @@ def configPlane(angles, **kwargs):
 
 
 #> tri-panel figure of image positions, sources, and angle space
-def triPanel(df, sort_value, lens, **kwargs):
+def triPanel(df, sort_value, bprof, **kwargs):
     
     #> other info/ fields
     comp_df = kwargs.get('comp_df', None)
@@ -370,11 +413,11 @@ def triPanel(df, sort_value, lens, **kwargs):
             ax.scatter(0, 0, marker='+', c='k')
             
             #> plotting end cases
-            for i in [0, x.shape[0]-1]:
+            for k in [0, x.shape[0]-1]:
                 for j in range(x.shape[1]):
-                    xi = x[i, j]
-                    yi = y[i, j]
-                    ax.plot((0, xi), (0, yi), lw=2, c=cmap(norm(i)), ls=':')
+                    xi = x[k, j]
+                    yi = y[k, j]
+                    ax.plot((0, xi), (0, yi), lw=2, c=cmap(norm(sort_values[k])), ls=':')
                     
         #> source plane
         if i == 1:
@@ -383,17 +426,12 @@ def triPanel(df, sort_value, lens, **kwargs):
             ax.set_xlabel(r'$\mathbf{\Delta RA ~~[arcsec]}$', fontweight='bold', fontsize=fontsize)
             ax.set_ylabel(r'$\mathbf{\Delta DEC ~~[arcsec]}$', fontweight='bold', fontsize=fontsize)
             
-            #> unpacking data
-            gridx, gridy, delx, dely, gamma = lens
-            
-            #> getting caustics
-            dcaustic, ocaustic = lensing.caustics(gridx, gridy, 
-                                                  delx, dely, 
-                                                  pix_arc=60)
+            #> getting tangential caustic
+            import newtlens
+            tcaus = newtlens.tcaustic(bprof)
             
             #> plotting diamond
-            for line in dcaustic: ax.plot(*line.xy, c='k', ls=':')
-            # for line in ocaustic: ax.plot(*line.xy, c='r')
+            if tcaus is not None: ax.plot(tcaus[:,0], tcaus[:,1], c='k', ls=':')
             
             #> plotting sources
             if comp_df is not None: 
@@ -598,7 +636,6 @@ def plotAllAngles(df, **kwargs):
     
     fig.tight_layout(rect=[0, 0.06, 1, 1])
     
-    plt.tight_layout()
     plt.show()
     plt.close()
     
@@ -677,7 +714,7 @@ def biPanel(df, **kwargs):
                 ax.set_xlabel(r'$\mathbf{\Delta RA ~~[arcsec]}$', fontsize=fontsize, labelpad=labelpad)
                 ax.set_ylabel(r'$\mathbf{\Delta DEC ~~[arcsec]}$', fontsize=fontsize)
 
-        if i == 8:
+        if i == 1:
             
             #> setting limits
             xmin, xmax = ax.get_xlim()
@@ -706,7 +743,6 @@ def biPanel(df, **kwargs):
     if outFile is not None:
         plt.savefig(outFile+'.png', bbox_inches='tight', dpi=200)
     
-    plt.tight_layout()
     plt.show()
     plt.close()
     
@@ -766,11 +802,8 @@ def applyMasks(df):
 #> determines a lenses configuration
 def config(inFile, verbose=False):
     
-    #> imports
-    import modules.parse as parse
-    
     #> loading data
-    df, _ = parse.fromNPYtoDF(inFile)
+    df, _ = load_quads(inFile)
 
     #> applying masks
     df = applyMasks(df)
@@ -825,20 +858,16 @@ def config(inFile, verbose=False):
 #> function for testing different thresholds
 def thresholds(inFile, **kwargs):
     
-    #> imports
-    import modules.parse as parse
-    import modules.geometry as geometry
-    
     #> declarations
     observables = ['t12', 't23', 't34', 'd2/d1', 'd3/d1' ,'d4/d1', 'dt23']
     
     #> loading data
-    df, data = parse.fromNPYtoDF(inFile)
+    df, data = load_quads(inFile, observables=observables)
     
     #> loading comparison if there
     comparison_obs_file = kwargs.get('comparison_obs_file', None)
     if comparison_obs_file is not None:  
-        comp_df, comp_data = parse.fromNPYtoDF(comparison_obs_file)
+        comp_df, comp_data = load_quads(comparison_obs_file, observables=observables)
         comp_df = getCriteria(comp_df)
     
     #> get masks
@@ -851,12 +880,16 @@ def thresholds(inFile, **kwargs):
     cross = df[df['algo_list'].apply(lambda x: 'EC' in x)]
     maj_cusps = df[df['algo_list'].apply(lambda x: 'CM' in x)]
     min_cusps = df[df['algo_list'].apply(lambda x: 'Cm' in x)]
+    print(df.keys())
     
-    # angleQuads(major_cusps, sort_value='t23', lens=lens)#, outFile=f'./figures/dt1_{dt1:.0f}_dt2_{dt2:.0f}_srcs')
+    res = 0.5
+    mm = df[ (df['dt2_t12'] < res) | (df['dt2_t34'] < res)]
+    
+    # angleQuads(major_cusps, sort_value='t23', bprof=data['bprofiles'][0])#, outFile=f'./figures/dt1_{dt1:.0f}_dt2_{dt2:.0f}_srcs')
     # angleQuads(minor_cusps) #, outFile=f'./figures/dt1_{dt1:.0f}_dt2_{dt2:.0f}')
     
     sort_value='t23'
-    triPanel(min_cusps, sort_value=sort_value, lens=data['lens'],
+    triPanel(mm, sort_value=sort_value, bprof=data['bprofiles'][0],
              comp_df=df)# , outFile=f'./figures/tri_dt2_{sort_value}_q0.85_edge2.png')
     
     # configPlane(df)
@@ -933,6 +966,9 @@ def obs_config(inFile, verbose=False, plot=False):
     #> gets masks
     df = applyMasks(df)
     
+    #> dropping old config columns (recomputed by applyMasks)
+    df = df.drop(columns=['type', 'type_list'], errors='ignore')
+    
     #> renaming columns
     df = df.rename(columns={'llrw_configs': 'llrw',
                             'jhmj_configs': 'jhmj',
@@ -1006,7 +1042,7 @@ def obs_config(inFile, verbose=False, plot=False):
 def configs(inFile, verbose=False):
     
     #> loading data
-    df, data = parse.fromNPYtoDF(inFile)
+    df, data = load_quads(inFile)
     
     #> angle columns needed by angleQuad
     angle_cols = ['t12', 't23', 't34']
@@ -1094,8 +1130,8 @@ def t23_comparison(obsFile, mockFile):
         ax.yaxis.set_minor_locator(AutoMinorLocator(2))
         ax.get_yaxis().set_ticklabels([])
         
-        plt.savefig('./figures/t23_breakdown_'+suff+'.png', bbox_inches='tight', dpi=200)
         plt.legend()
+        plt.savefig('./figures/t23_breakdown_'+suff+'.png', bbox_inches='tight', dpi=200)
         plt.show(); plt.close()
     
     return
@@ -1110,34 +1146,39 @@ if __name__ == '__main__':
     #> name
     print('> '+os.path.basename(__file__))
     
-    #> imports
-    import modules.parse as parse
-    
     #> declarations
-    obsFile = '../notes/projects/quads/all_obs_quads_configs.csv'
+    # obsFile = '../notes/projects/quads/all_obs_quads_configs.csv'
     
-    df = obs_config(obsFile, verbose=True, plot=False)
+    # df = obs_config(obsFile, verbose=True, plot=False)
 
     #> files
-    dataDir = './data/baseline/'
-    name = '2606301438q75'
-    mockFile = dataDir + name + '.npy'
+    dataDir = '../arrival_order/data/increment_q0.7/'
+    name = 'both_axisrat/26112916583202_bin08_0.7'
+    mockFile = dataDir + name
     
     # config(obs_file, verbose=True)
     
     #> comparison
-    comparison_name = '2606301434q75_m3'
-    comparison_obs_file  = dataDir + comparison_name + '.npy'
+    comparison_name = 'both_axisrat/26112916583202_bin08_0.7'
+    comparison_obs_file  = dataDir + comparison_name
     
-    # df, _ = parse.fromNPYtoDF(mockFile)
+    # df, _ = load_quads(mockFile)
     # biPanel(df, alpha=1, outFile='./figures/biPanel_configs')
     
     # thresholds(obs_file, comparison_obs_file=comparison_obs_file)
-    configs(mockFile, verbose=True)
+    # configs(mockFile, verbose=True)
     
-    obsFile = '../notes/projects/quads/all_obs_quads_configs_algo.csv'
+    #> tri-panel
+    df, data = load_quads(mockFile)
+    df = applyMasks(df)
+    # triPanel(df, sort_value='t23', bprof=data['bprofiles'][0])#, comp_df=df)
     
-    t23_comparison(obsFile, mockFile)
+    
+    thresholds(mockFile)
+    
+    # obsFile = '../notes/projects/quads/all_obs_quads_configs_algo.csv'
+    
+    # t23_comparison(obsFile, mockFile)
     
     # end
 # thank

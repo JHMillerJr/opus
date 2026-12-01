@@ -14,6 +14,7 @@ from scipy.interpolate import RectBivariateSpline as spline
 
 #> modules
 import cosmology
+import newtlens
 from modules.units import u; u=u()
 import modules.error as error 
 
@@ -365,7 +366,6 @@ def mass_within(bprof, radius='ER', **kwargs):
     
     #> imports
     import profiles
-    import newtlens
     
     #> unpacking kwargs
     nph     = kwargs.get('nph', 50)
@@ -387,26 +387,7 @@ def mass_within(bprof, radius='ER', **kwargs):
     rr = np.sqrt((xg - origin[0])**2 + (yg - origin[1])**2)
     
     #> einstein radius from a coarse grid
-    if radius in ['ER']:
-        
-        #> coarse grid
-        pix_ER = bprof['pix_arc'] * nph_ER / nph_ref # pix/arcsec
-        wc     = np.arange(-nph_ER, nph_ER, 1, dtype=float) / pix_ER
-        xc, yc = np.meshgrid(wc + origin[0], wc + origin[1])
-        
-        #> getting alpha and jac points
-        _, _, axx, axy, ayx, ayy = profiles.alpha_jac_points(xc, yc, bprof)
-        
-        #> kappa, gamma, and lamt
-        kappa  = 0.5*(axx + ayy)
-        gamma1 = 0.5*(axx - ayy)
-        gamma2 = 0.5*(axy + ayx)
-        lamt   = 1 - kappa - np.hypot(gamma1, gamma2)
-        
-        #> einstein radius
-        ER = newtlens.ER_TCC(xc, yc, lamt) # arcsec
-    
-    #> given radius
+    if radius in ['ER']: ER = newtlens.ER_bprof(bprof, **kwargs)
     elif isinstance(radius, (int, float)): ER = float(radius)
     else: error.phrase('Please set radius="ER" or int/float value')
     
@@ -445,13 +426,10 @@ def subhalo_mass_frac(bprof, radius='ER', **kwargs):
         else:
             main[key] = bprof[key]
             
-    #> unpacking kwargs
-    nph_ER = kwargs.get('nph_ER', 50)   # nph for the einstein radius
-    
-    #> einstein radius (coarse grid) + center of the full lens
+    #> einstein radius
     kwargs |= {'origin': (bprof['hern'][0]['x0'], bprof['hern'][0]['y0'])}
-    if radius in ['ER']: _, ER = mass_within(bprof, radius='ER', return_ER=True, **(kwargs | {'nph': nph_ER}))
-    else:                ER    = float(radius)
+    if radius in ['ER']: ER = newtlens.ER_bprof(bprof, **kwargs)
+    else:                ER = float(radius)
     
     #> getting two masses (same disk)
     sub_mass  = mass_within(sub , radius=ER, **kwargs)

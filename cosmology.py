@@ -162,6 +162,59 @@ def einRadius(logM, zd, zs, cosmo=u.cosmo):
 
     return ER # arcsec
 
+#> calculates redshifts from linear einstein radius bins
+def linear_ER_bins(bprof, zs_min, zs_max, ER_bins, **kwargs):
+    
+    #> imports
+    import newtlens
+    from copy import deepcopy
+    from scipy.optimize import brentq
+    
+    #> unpacking kwargs
+    nph_ref = kwargs.get('nph_ref', 50)   # nph of bprof's pix_arc
+    xtol    = kwargs.get('xtol', 1e-3)    # zs tolerance
+    
+    #> einstein radius at a source redshift
+    def ER_zs(zs):
+        
+        #> galaxy at zs
+        b            = deepcopy(bprof)
+        b['zs']      = zs
+        b['sigCrit'] = sigmaCrit(b['zl'], zs) # solMass/kpc^2
+        
+        #> first estimate
+        ER = newtlens.ER_bprof(b, **kwargs) # arcsec
+        
+        #> rescaling pix_arc so the ER is half the grid, then refining
+        if np.isfinite(ER) and ER > 0:
+            b['pix_arc'] = 0.5 * nph_ref / ER   # pix/arcsec
+            ER = newtlens.ER_bprof(b, **kwargs) # arcsec
+        
+        return ER
+    
+    #> getting min + max ER
+    min_ER = ER_zs(zs_min) # arcsec
+    max_ER = ER_zs(zs_max) # arcsec
+    
+    #> linear spacing between ER
+    ER_points = np.linspace(min_ER, max_ER, ER_bins)
+    
+    #> function to find the root of
+    def func(zs, tER):
+        return ER_zs(zs) - tER
+    
+    #> end points
+    zs_points     = np.zeros_like(ER_points)
+    zs_points[0]  = zs_min
+    zs_points[-1] = zs_max
+    
+    #> iterating thru each ER point
+    for i in range(1, ER_bins - 1):
+        zs_points[i] = brentq(func, zs_min, zs_max, args=(ER_points[i],), xtol=xtol)
+    
+    return zs_points, ER_points
+
+
 """ #> CONVERSIONS ===================
 ================================== """
 

@@ -654,20 +654,20 @@ if __name__ == '__main__':
     observables = getObservables(add=['d23'])
     out = gen(numGals=1, numSource=1,
               paramRanges=paramRanges,
-              priors=True, mult=[1], ex=False, 
-              subh=True, verbose=True,
+              priors=False, mult=[], ex=False, 
+              subh=False, verbose=True,
               c_scatter_dex=0,
               redshifts=(0.5, 2.0), seed=12, ER=True)
     
     print(out.keys())
     
-    #print(out['ER'])
+    print(out['ER'])
 
     #> calculating mass    
-    bprof = out['bprofiles'][0]
-    shmf     = radialprof.subhalo_mass_frac(bprof, radius='ER', nph=50)
+    # bprof = out['bprofiles'][0]
+    # shmf     = radialprof.subhalo_mass_frac(bprof, radius='ER', nph=50)
     
-    print(shmf)
+    # print(shmf)
     
     # radialprof.analytic_radialprof(out['bprofiles'])#, profs='nfw')#,subhalo=1)
     
