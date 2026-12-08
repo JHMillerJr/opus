@@ -9,6 +9,7 @@
 #> standard imports
 import os
 import sys
+import re
 import glob
 import inspect
 import numpy as np
@@ -183,9 +184,15 @@ def load(dirPath, verbose=False, **kwargs):
     return dfs
 
 
-#> loads every data folder inside dirPath
+#> bin index of a save folder (<time>_bin<NN>_<value>), -1 if it has none
+def bin_index(dirPath):
+    match = re.search(r'_bin(\d+)_', os.path.basename(str(dirPath)))
+    return int(match.group(1)) if match else -1
+
+#> loads every data folder inside dirPath (bin order, then save order)
 def load_folders(dirPath, verbose=False, **kwargs):
-    dirs = sorted(d for d in glob.glob(os.path.join(str(dirPath), '*')) if os.path.isdir(d))
+    dirs = [d for d in glob.glob(os.path.join(str(dirPath), '*')) if os.path.isdir(d)]
+    dirs = sorted(dirs, key=lambda d: (bin_index(d), os.path.basename(d)))
     return [load(d, verbose=verbose, **kwargs) for d in dirs]
 
 

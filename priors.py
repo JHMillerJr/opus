@@ -24,7 +24,7 @@ from colossus.lss import mass_function
 #> declarations
 maxTries = 100
 fontsize, labelpad = 15, 10
-obs_redshift_file = '../observed_quads/redshifts.csv'
+obs_redshift_file = '../observed_quads/data/combined/redshifts.csv'
 
 
 """ #> DRAWING SAMPLES ===============
