@@ -28,7 +28,7 @@ from colossus.lss import mass_function
 maxTries = 100
 fontsize, labelpad = 15, 10
 obs_redshift_file = '../observed_quads/data/combined/redshifts.csv'
-oh25_loc = './modules/multipoleprior/multipoleprior/params_for_prior.json' # 2025 oh multipole prior fits
+oh25_loc = '../multipoleprior/multipoleprior/params_for_prior.json' # 2025 oh multipole prior fits
 
 #> oh 2025 bounds
 OH25_LIMITS = {'z_min':   0.40,
