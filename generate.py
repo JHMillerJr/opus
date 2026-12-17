@@ -769,7 +769,7 @@ if __name__ == '__main__':
     observables = getObservables(add=['d23'])
     out = gen(numGals=1, numSource=1,
               paramRanges=paramRanges,
-              priors=False, mult=[], ex=False, 
+              priors=True, mult=[], ex=False, 
               subh=False, verbose=True,
               c_scatter_dex=0,
               redshifts=(0.5, 2.0), seed=12, ER=True)
