@@ -315,19 +315,17 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
     w = np.arange(-nph, nph, 1, dtype=float) / pix_arc
     xg, yg = np.meshgrid(w, w)
     
+    #> compiled galaxy
+    lens = profiles.compile_lens(bprof) if not bprof.get('tnfw') and not bprof.get('ms') else None
+    
     #> deflection angles, calculating beta
-    ax, ay   = profiles.alpha_points(xg, yg, bprof)    # arcsec
+    ax, ay   = profiles.alpha_points(xg, yg, bprof, lens) # arcsec
     bxg = xg - ax          # beta_i = theta_i - alpha_i [arcsec]
     byg = yg - ay
     
     
     #> tangential eigenvalue (caustic + source-caustic proximity)
-    axy_, axx_ = np.gradient(ax, w, w)
-    ayy_, ayx_ = np.gradient(ay, w, w)
-    kappa   = 0.5*(axx_ + ayy_) 
-    gamma1  = 0.5*(axx_ - ayy_)
-    gamma2  = 0.5*(axy_ + ayx_)
-    lamt = 1 - kappa - np.hypot(gamma1, gamma2)
+    lamt = newtlens.lamt_grid(ax, ay, w[1] - w[0])
     
     
     #>>># LENSING #<<<#
@@ -336,7 +334,7 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
     if srcs is None:
         
         #> calculating tangential caustic
-        caus = newtlens.caustic_points(xg, yg, bprof, lamt)
+        caus = newtlens.caustic_points(xg, yg, bprof, lamt, lens)
         
         #> no critical curve
         if caus is None:
@@ -382,7 +380,7 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
         srcs = newtlens.sample_sources(caus, numSource, rng=rng)
         
         #> lensing!
-        res = newtlens.find_images(xg, yg, bxg, byg, srcs, bprof)
+        res = newtlens.find_images(xg, yg, bxg, byg, srcs, bprof, lens=lens)
         
         #> redrawing non-quads
         nEven   = 0   # redraws due to even image count (a missed image)
@@ -399,7 +397,7 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
             
             #> redraws bad sources + replaces
             srcs[bad] = newtlens.sample_sources(caus, len(bad), rng=rng)
-            new_res = newtlens.find_images(xg, yg, bxg, byg, srcs[bad], bprof)
+            new_res = newtlens.find_images(xg, yg, bxg, byg, srcs[bad], bprof, lens=lens)
             w = max(res['mu'].shape[1], new_res['mu'].shape[1])
             
             #> resaving
@@ -572,7 +570,8 @@ def gen(**kwargs):
     nfw_priors  = kwargs.get('nfw_priors' , priors)            # halo mass function + mass-concentration relation
     hern_priors = kwargs.get('hern_priors', priors)            # stellar-to-halo mass relation + mass-size relation
     red_priors  = kwargs.get('red_priors' , redshifts is None) # redshift distribution (drawn if no redshifts given)
-    priorDict   = kwargs.get('priorDict', params.getPriorDict(nfw=nfw_priors, hern=hern_priors, red=red_priors))
+    oh25_priors = kwargs.get('oh25_priors', priors)            # oh 2025 axis ratios + m=3, m=4 multipoles
+    priorDict   = kwargs.get('priorDict', params.getPriorDict(nfw=nfw_priors, hern=hern_priors, red=red_priors, oh25=oh25_priors))
     selDict     = kwargs.get('selDict', params.getSelDict(**kwargs)) # selection effects (res, slcs, ER_resolution, ...)
     
     #> if only one redshift is supplied, tile
@@ -630,6 +629,122 @@ def gen(**kwargs):
     if kwargs.get('stack', True): out = parse.stack(out, paramRanges=paramRanges)
     
     return out
+
+
+""" #> BATCHES =======================
+================================== """
+
+#> seed of each batch
+def batch_seeds(seed, nbatch):
+    if nbatch == 1: return [seed]
+    return np.random.SeedSequence(seed).generate_state(nbatch)
+
+
+#> galaxy-indexed inputs of one batch
+def batch_inputs(kwargs, i0, i1):
+    
+    #> slicing
+    sliced = {}
+    if kwargs.get('bprofiles', None) is not None: sliced['bprofiles'] = kwargs['bprofiles'][i0:i1]
+    if np.ndim(kwargs.get('redshifts', None)) == 2: sliced['redshifts'] = kwargs['redshifts'][i0:i1]
+    
+    return {k: v for k, v in kwargs.items() if k != 'rng'} | sliced
+
+
+#> joins stacked batch outputs
+def join_batches(outs):
+    
+    #> imports
+    import pandas as pd
+    import newtlens
+    
+    #> declarations
+    w      = max(o['images'].shape[1] for o in outs)
+    offset = np.cumsum([0] + [len(o['bprofiles']) for o in outs[:-1]])
+    padded = ['images', 'mags', 'delays', 'tau', 'kappa', 'gamma']
+    
+    #> joining
+    data = {}
+    for key in outs[0]:
+        if key == 'paramRanges': data[key] = outs[0][key]
+        elif key == 'df':        data[key] = pd.concat([o[key] for o in outs], ignore_index=True)
+        elif key == 'gal':       data[key] = np.concatenate([o[key] + off for o, off in zip(outs, offset)])
+        elif key in padded:      data[key] = np.concatenate([newtlens.pad(o[key], w) for o in outs])
+        else:                    data[key] = np.concatenate([o[key] for o in outs])
+    
+    return data
+
+
+#> loads the look-up tables + halo cdf table once (shared by forked workers)
+def preload(**kwargs):
+    
+    #> modules
+    import priors
+    import cosmology
+    import modules.lookup as lookup
+    
+    #> look-up tables
+    loc = kwargs.get('lookup_loc', lookup.lookup_dir_newt(kwargs.get('mdef', 'vir')))
+    priors.fast_lookup_tables(loc, kwargs.get('max_er', 2.4))
+    
+    #> halo cdf table
+    ccosmo = cosmology.colossus_cosmology(kwargs.get('cosmo', u.cosmo))
+    priors.halo_cdf_table(ccosmo.H0/100, ccosmo.Om0, kwargs.get('hmf_log10Mmin', 11.5), kwargs.get('hmf_log10Mmax', 14.5),
+                          kwargs.get('mdef', 'vir'), kwargs.get('hmf_ngrid', 4096))
+
+
+#> runs one batch (one worker task)
+def run_batch(task):
+    
+    #> unpacking
+    i, i0, i1, seed, nbatch, kwargs = task
+    
+    #> generating
+    t0  = time.time()
+    out = gen(**(batch_inputs(kwargs, i0, i1) | {'numGals': i1 - i0, 'seed': seed, 'stack': True}))
+    dt  = time.time() - t0
+    print(f'> Batch {i+1}/{nbatch}: {i1 - i0} galaxies in {dt:.0f} s', flush=True)
+    
+    #> saving or keeping
+    if kwargs.get('saveBatch', True): out = save(out, **(kwargs | {'suffix': f'_b{str(i).zfill(4)}'}))
+    
+    return i, out, dt
+
+
+#> generates numGals galaxies in batches of batchSize (in parallel over workers)
+def gen_batches(**kwargs):
+    
+    #> imports
+    import multiprocessing as mp
+    
+    #> kwargs
+    numGals   = kwargs.get('numGals', 1)          # total galaxies
+    batchSize = kwargs.get('batchSize', 100_000)  # galaxies per batch
+    seed      = kwargs.get('seed', 42)            # master seed
+    ibatch    = kwargs.get('ibatch', None)        # batches to run
+    saveBatch = kwargs.get('saveBatch', True)     # save each batch
+    workers   = kwargs.get('workers', 1)          # parallel processes
+    
+    #> batches
+    if kwargs.get('bprofiles', None) is not None: numGals = len(kwargs['bprofiles'])
+    nbatch = int(np.ceil(numGals / batchSize))
+    seeds  = batch_seeds(seed, nbatch)
+    todo   = range(nbatch) if ibatch is None else np.atleast_1d(ibatch)
+    tasks  = [(i, i*batchSize, min((i+1)*batchSize, numGals), int(seeds[i]), nbatch, kwargs) for i in todo]
+    
+    #> running (serial, or a pool of workers forked after the tables are loaded)
+    if workers == 1: results = [run_batch(t) for t in tasks]
+    else:
+        if kwargs.get('preload', True): preload(**kwargs)
+        ctx = mp.get_context(kwargs.get('start', 'fork' if 'fork' in mp.get_all_start_methods() else 'spawn'))
+        with ctx.Pool(workers) as pool: results = list(pool.imap_unordered(run_batch, tasks))
+    
+    #> batch order
+    results = sorted(results, key=lambda r: r[0])
+    outs    = [r[1] for r in results]
+    gen_batches.times = [r[2] for r in results]
+    
+    return outs if saveBatch else join_batches(outs)
 
 
 """ #> MAIN ==========================

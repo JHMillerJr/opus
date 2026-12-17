@@ -908,11 +908,371 @@ def ms_lpot(x, y, prof):
     return lpot # rad^2
 
 
+
+
+""" #> COMPILED KERNELS (NUMBA) ======
+================================== """
+
+#> numba (optional: numpy versions are used without it)
+try:
+    from numba import njit
+    NUMBA = True
+except ImportError:
+    NUMBA = False
+    def njit(*a, **k): return (lambda f: f) if not (len(a) == 1 and callable(a[0])) else a[0]
+
+
+#> cse group deflections, summed into ax, ay [arcsec]
+@njit(cache=True, fastmath=True)
+def cse_alpha_nb(x, y, x0, y0, q2, ct, st, S, q2S2, iden2, c1, c2x, c2y, ax, ay):
+    omq2 = 1.0 - q2
+    for p in range(x.size):
+        dx, dy = x[p] - x0, y[p] - y0
+        X, Y   = dx*ct + dy*st, -dx*st + dy*ct
+        base, XX = q2*X*X + Y*Y, omq2*X*X
+        s0 = 0.0; sx = 0.0; sy = 0.0
+        for r in range(S.size):
+            lowp = np.sqrt(q2S2[r] + base*iden2[r])
+            t    = lowp + S[r]
+            iu   = 1.0 / (t*t + XX*iden2[r])
+            v    = iu / lowp
+            s0  += c1[r]*iu
+            sx  += c2x[r]*v
+            sy  += c2y[r]*v
+        gx, gy = X*(s0 + sx), Y*(s0 + sy)
+        ax[p] += gx*ct - gy*st
+        ay[p] += gx*st + gy*ct
+
+
+#> cse group deflections + jacobian, summed into out (ax, ay, axx, axy, ayy)
+@njit(cache=True, fastmath=True)
+def cse_alpha_jac_nb(x, y, x0, y0, q2, ct, st, S, Si2, q2S, q2S2, Aq_S, iden, bn, bnden, ax, ay, axx, axy, ayy):
+    c2, s2, cs = ct*ct, st*st, ct*st
+    for p in range(x.size):
+        dx, dy = x[p] - x0, y[p] - y0
+        X, Y   = dx*ct + dy*st, -dx*st + dy*ct
+        gx = 0.0; gy = 0.0; gxx = 0.0; gyy = 0.0; gxy = 0.0
+        for r in range(S.size):
+            Xr, Yr = X*iden[r], Y*iden[r]
+            X2, Y2, XY = Xr*Xr, Yr*Yr, Xr*Yr
+            lowp  = np.sqrt(q2*(Si2[r] + X2) + Y2)
+            lowps = lowp + S[r]
+            upp   = lowps*lowps + (1.0 - q2)*X2
+            A     = Aq_S[r] / upp
+            il    = 1.0 / lowp
+            il2   = il*il
+            axr   = Xr*(lowp + q2S[r])
+            ayr   = Yr*lowps
+            pil   = A*il
+            B     = q2S[r]*il2*il
+            C     = 2.0*il2/upp
+            gx   += bnden[r]*pil*axr
+            gy   += bnden[r]*pil*ayr
+            gxx  += bn[r]*A*(1.0 + B*(q2S2[r] + Y2) - axr*axr*C)
+            gyy  += bn[r]*A*(1.0 + B*(Si2[r] + X2) - ayr*ayr*C)
+            gxy  -= bn[r]*A*(XY*B + axr*ayr*C)
+        ax[p]  += gx*ct - gy*st
+        ay[p]  += gx*st + gy*ct
+        axx[p] += gxx*c2 - 2.0*gxy*cs + gyy*s2
+        axy[p] += (gxx - gyy)*cs + gxy*(c2 - s2)
+        ayy[p] += gxx*s2 + 2.0*gxy*cs + gyy*c2
+
+
+#> multipole deflections (+ jacobian), summed into the outputs
+@njit(cache=True, fastmath=True)
+def mult_nb(x, y, x0, y0, ms, gams, ks, cths, sths, jac, ax, ay, axx, axy, ayy):
+    for p in range(x.size):
+        X, Y = x[p] - x0, y[p] - y0
+        r2   = X*X + Y*Y
+        if r2 == 0.0: continue
+        r    = np.sqrt(r2)
+        c1, s1 = X/r, Y/r
+        for j in range(ms.size):
+            m, gam, k = ms[j], gams[j], ks[j]
+            if k == 0.0: continue
+            cm = 1.0; sm = 0.0
+            for _ in range(m):
+                cm, sm = cm*c1 - sm*s1, sm*c1 + cm*s1
+            cm_ = cm*cths[j] + sm*sths[j]
+            sm_ = sm*cths[j] - cm*sths[j]
+            R   = 1.0 if gam == 2.0 else r2**(0.5*gam - 1.0)
+            F   = gam*X*cm_ + m*Y*sm_
+            G   = gam*Y*cm_ - m*X*sm_
+            ax[p] += k*R*F
+            ay[p] += k*R*G
+            if jac:
+                R4, g_2 = R/r2, gam - 2.0
+                axx[p] += k*R4*(g_2*X*F + gam*r2*cm_ + gam*m*X*Y*sm_ - m*m*Y*Y*cm_)
+                axy[p] += k*R4*(g_2*Y*F + m*r2*sm_   - gam*m*X*X*sm_ + m*m*X*Y*cm_)
+                ayy[p] += k*R4*(g_2*Y*G + gam*r2*cm_ - gam*m*X*Y*sm_ - m*m*X*X*cm_)
+
+
+""" #> COMPILED GALAXY ===============
+================================== """
+
+#> per-galaxy constants: cse rows grouped by frame, multipoles grouped by centre, shears
+def compile_lens(bprof):
+    
+    #> declarations
+    angDist = bprof['angDist']   # kpc
+    sigCrit = bprof['sigCrit']   # solMass/kpc^2
+    lens    = {'cse': [], 'mult': [], 'ex': []}
+    
+    #>>># NFW + HERNQUIST #<<<#
+    
+    #> rows (A, S, denom, bnorm) of every profile, grouped by frame
+    groups = {}
+    for key, coeffs, norm_key in [('nfw', NFW_COEFFS, 'rho0'), ('hern', HERN_COEFFS, 'norm')]:
+        for prof in bprof.get(key, []):
+            q     = prof.get('axisrat', 1.0)
+            r0    = prof.get('radius', 1.0)
+            denom = (r0 / np.sqrt(q) / angDist) * u.arc_rad              # arcsec
+            bnorm = r0*prof.get(norm_key, 0.0) / sigCrit                 # []
+            frame = (prof.get('x0', 0.0), prof.get('y0', 0.0), q, prof.get('theta', 0.0))
+            groups.setdefault(frame, []).append(np.column_stack((coeffs, np.full(len(coeffs), denom), np.full(len(coeffs), bnorm))))
+    
+    #> group constants
+    for (x0, y0, q, th), rows in groups.items():
+        A, S, den, bn = np.vstack(rows).T
+        t = th*np.pi/180
+        lens['cse'].append({'x0':    x0,
+                            'y0':    y0,
+                            'q2':    q*q,
+                            'ct':    np.cos(t),
+                            'st':    np.sin(t),
+                            'S':     S[:,None],
+                            'Si2':   (S*S)[:,None],
+                            'q2S':   (q*q*S)[:,None],
+                            'q2S2':  (q*q*S*S)[:,None],
+                            'Aq_S':  (A*q/S)[:,None],
+                            'iden':  (1/den)[:,None],
+                            'iden2': (1/den**2)[:,None],
+                            'c1':    bn*A*q/S,
+                            'c2x':   bn*A*q**3,
+                            'c2y':   bn*A*q,
+                            'bn':    bn,
+                            'bnden': bn*den})
+    
+    #>>># MULTIPOLES #<<<#
+    mg = {}
+    for prof in bprof.get('mult', []):
+        if prof.get('norm', 0.0) == 0: continue
+        m, gam = prof.get('m', 1), prof.get('slope', 2)
+        if gam == m:
+            import modules.error as error
+            error.highlight(f'For multipoles, gamma != m: {gam}={m}')
+            k = 0
+        else: k = prof['norm'] / (gam**2 - m**2)
+        t = prof.get('theta', 0.0)*np.pi/180
+        mg.setdefault((prof.get('x0', 0.0), prof.get('y0', 0.0)), []).append((m, gam, k, np.cos(m*t), np.sin(m*t)))
+    lens['mult'] = [(x0, y0, terms) for (x0, y0), terms in mg.items()]
+    lens['mult_nb'] = [(x0, y0, np.array([t[0] for t in terms], dtype=np.int64), *[np.array([t[i] for t in terms], dtype=float) for i in range(1, 5)])
+                       for x0, y0, terms in lens['mult']]
+    for g in lens['cse']: g['nb'] = {k: (np.ascontiguousarray(np.ravel(v)) if isinstance(v, np.ndarray) else v) for k, v in g.items()}
+    
+    #>>># EX #<<<#
+    for prof in bprof.get('ex', []):
+        if prof.get('norm', 0.0) == 0: continue
+        t = prof.get('theta', 0.0)*np.pi/180
+        lens['ex'].append((prof['norm'], np.cos(2*t), np.sin(2*t)))
+    
+    return lens
+
+
+#> rotated frame of a cse group (flattened) [arcsec]
+def group_frame(x, y, g):
+    dx, dy = np.ravel(x) - g['x0'], np.ravel(y) - g['y0']
+    return dx*g['ct'] + dy*g['st'], -dx*g['st'] + dy*g['ct']
+
+
+#> deflections of a cse group [arcsec] (all rows at once, sums as matrix products)
+def cse_group_alpha(x, y, g):
+    
+    #> frame
+    X, Y = group_frame(x, y, g)
+    
+    #> rows (in place)
+    lowp  = (g['q2']*X*X + Y*Y)[None,:]*g['iden2']
+    lowp += g['q2S2']
+    np.sqrt(lowp, out=lowp)
+    upp   = lowp + g['S']
+    upp  *= upp
+    upp  += ((1 - g['q2'])*X*X)[None,:]*g['iden2']
+    iu    = np.reciprocal(upp, out=upp)
+    v     = iu / lowp
+    
+    #> deflections
+    s0 = g['c1'] @ iu
+    gx = X*(s0 + g['c2x'] @ v)
+    gy = Y*(s0 + g['c2y'] @ v)
+    
+    #> rotating back
+    return gx*g['ct'] - gy*g['st'], gx*g['st'] + gy*g['ct']
+
+
+#> deflections + jacobian of a cse group [arcsec, .] (oguri 2021 eqs 19-23, all rows at once)
+def cse_group_alpha_jac(x, y, g):
+    
+    #> frame (units of each row's r0')
+    X, Y = group_frame(x, y, g)
+    Xr, Yr = X[None,:]*g['iden'], Y[None,:]*g['iden']
+    X2, Y2, XY = Xr*Xr, Yr*Yr, Xr*Yr
+    
+    #> separating equations
+    lowp  = np.sqrt(g['q2']*(g['Si2'] + X2) + Y2)
+    lowps = lowp + g['S']
+    upp   = lowps*lowps + (1 - g['q2'])*X2
+    A     = g['Aq_S'] / upp
+    il    = 1/lowp
+    il2   = il*il
+    ax    = Xr*(lowp + g['q2S'])
+    ay    = Yr*lowps
+    pil   = A*il
+    B     = g['q2S']*il2*il
+    C     = 2*il2/upp
+    
+    #> deflections + derivatives (row weights: bnorm r0', bnorm)
+    gx  = g['bnden'] @ (pil*ax)
+    gy  = g['bnden'] @ (pil*ay)
+    gxx = g['bn'] @ (A*(1 + B*(g['q2S2'] + Y2) - ax*ax*C))
+    gyy = g['bn'] @ (A*(1 + B*(g['Si2'] + X2) - ay*ay*C))
+    gxy = g['bn'] @ (-A*(XY*B + ax*ay*C))
+    
+    #> rotating back
+    ct, st = g['ct'], g['st']
+    c2, s2, cs = ct*ct, st*st, ct*st
+    return (gx*ct - gy*st, gx*st + gy*ct,
+            gxx*c2 - 2*gxy*cs + gyy*s2, (gxx - gyy)*cs + gxy*(c2 - s2), gxx*s2 + 2*gxy*cs + gyy*c2)
+
+
+#> deflections (+ jacobian) of multipoles sharing a centre (angles shared)
+def mult_group(x, y, x0, y0, terms, jac=False):
+    
+    #> frame
+    X, Y = np.ravel(x) - x0, np.ravel(y) - y0
+    r2   = X*X + Y*Y
+    pos  = r2 > 0
+    r2s  = np.where(pos, r2, 1.0)
+    r    = np.sqrt(r2s)
+    c1   = np.where(pos, X/r, 1.0)
+    s1   = np.where(pos, Y/r, 0.0)
+    
+    #> cos, sin of m phi
+    cs = {1: (c1, s1)}
+    cm, sm = c1, s1
+    for m in range(2, max(t[0] for t in terms) + 1):
+        cm, sm = cm*c1 - sm*s1, sm*c1 + cm*s1
+        cs[m]  = (cm, sm)
+    
+    #> deflections only, gam = 2 (r^(gam-2) = 1): sums over multipoles first
+    if not jac and all(t[1] == 2 for t in terms):
+        C, Sx = np.zeros(X.shape), np.zeros(X.shape)
+        for m, gam, k, cth, sth in terms:
+            if k == 0: continue
+            cmp, smp = cs[m]
+            C  += (k*gam*cth)*cmp
+            C  += (k*gam*sth)*smp
+            Sx += (k*m*cth)*smp
+            Sx -= (k*m*sth)*cmp
+        return [X*C + Y*Sx, Y*C - X*Sx]
+    
+    #> each multipole
+    out = [np.zeros(X.shape) for _ in range(5 if jac else 2)]
+    for m, gam, k, cth, sth in terms:
+        if k == 0: continue
+        cmp, smp = cs[m]
+        cm_ = cmp*cth + smp*sth                                  # cos m(phi - theta)
+        sm_ = smp*cth - cmp*sth                                  # sin m(phi - theta)
+        R   = pos.astype(float) if gam == 2 else np.where(pos, r2s**(0.5*gam - 1), 0.0)
+        F   = gam*X*cm_ + m*Y*sm_
+        G   = gam*Y*cm_ - m*X*sm_
+        out[0] += k*R*F
+        out[1] += k*R*G
+        if jac:
+            R4, g_2 = R/r2s, gam - 2
+            out[2] += k*R4*(g_2*X*F + gam*r2*cm_ + gam*m*X*Y*sm_ - m*m*Y*Y*cm_)
+            out[3] += k*R4*(g_2*Y*F + m*r2*sm_   - gam*m*X*X*sm_ + m*m*X*Y*cm_)
+            out[4] += k*R4*(g_2*Y*G + gam*r2*cm_ - gam*m*X*Y*sm_ - m*m*X*X*cm_)
+    return out
+
+
+#> deflections [arcsec] w/ a compiled galaxy
+def alpha_points_fast(x, y, bprof, lens=None, chunk=2048):
+    
+    #> galaxy
+    if lens is None: lens = compile_lens(bprof)
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    ax, ay = np.zeros(x.size), np.zeros(x.size)
+    
+    #> compiled kernels
+    xr, yr = np.ascontiguousarray(x.ravel()), np.ascontiguousarray(y.ravel())
+    if NUMBA:
+        for g in lens['cse']:
+            n = g['nb']
+            cse_alpha_nb(xr, yr, n['x0'], n['y0'], n['q2'], n['ct'], n['st'], n['S'], n['q2S2'], n['iden2'], n['c1'], n['c2x'], n['c2y'], ax, ay)
+        for x0, y0, ms, gams, ks, cths, sths in lens['mult_nb']:
+            mult_nb(xr, yr, x0, y0, ms, gams, ks, cths, sths, False, ax, ay, ax, ax, ax)
+        for gam, c2, s2 in lens['ex']:
+            ax += -gam*(xr*c2 + yr*s2); ay += -gam*(xr*s2 - yr*c2)
+        return [ax.reshape(x.shape), ay.reshape(x.shape)]
+    
+    #> profiles (cse in cache-sized chunks)
+    for g in lens['cse']:
+        for i in range(0, x.size, chunk):
+            gx, gy = cse_group_alpha(xr[i:i+chunk], yr[i:i+chunk], g); ax[i:i+chunk] += gx; ay[i:i+chunk] += gy
+    for x0, y0, terms in lens['mult']:
+        gx, gy = mult_group(x, y, x0, y0, terms); ax += gx; ay += gy
+    xr, yr = x.ravel(), y.ravel()
+    for gam, c2, s2 in lens['ex']:
+        ax += -gam*(xr*c2 + yr*s2); ay += -gam*(xr*s2 - yr*c2)
+    
+    return [ax.reshape(x.shape), ay.reshape(x.shape)]
+
+
+#> deflections + jacobian [arcsec, .] w/ a compiled galaxy
+def alpha_jac_points_fast(x, y, bprof, lens=None):
+    
+    #> galaxy
+    if lens is None: lens = compile_lens(bprof)
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    out = [np.zeros(x.size) for _ in range(5)]
+    
+    #> compiled kernels
+    if NUMBA:
+        xr, yr = np.ascontiguousarray(x.ravel()), np.ascontiguousarray(y.ravel())
+        for g in lens['cse']:
+            n = g['nb']
+            cse_alpha_jac_nb(xr, yr, n['x0'], n['y0'], n['q2'], n['ct'], n['st'], n['S'], n['Si2'], n['q2S'], n['q2S2'], n['Aq_S'], n['iden'], n['bn'], n['bnden'], *out)
+        for x0, y0, ms, gams, ks, cths, sths in lens['mult_nb']:
+            mult_nb(xr, yr, x0, y0, ms, gams, ks, cths, sths, True, *out)
+        for gam, c2, s2 in lens['ex']:
+            out[0] += -gam*(xr*c2 + yr*s2); out[1] += -gam*(xr*s2 - yr*c2)
+            out[2] += -gam*c2; out[3] += -gam*s2; out[4] += gam*c2
+        ax, ay, axx, axy, ayy = [o.reshape(x.shape) for o in out]
+        return [ax, ay, axx, axy, axy, ayy]
+    
+    #> profiles
+    for g in lens['cse']:
+        for o, v in zip(out, cse_group_alpha_jac(x, y, g)): o += v
+    for x0, y0, terms in lens['mult']:
+        for o, v in zip(out, mult_group(x, y, x0, y0, terms, jac=True)): o += v
+    xr, yr = x.ravel(), y.ravel()
+    for gam, c2, s2 in lens['ex']:
+        out[0] += -gam*(xr*c2 + yr*s2); out[1] += -gam*(xr*s2 - yr*c2)
+        out[2] += -gam*c2; out[3] += -gam*s2; out[4] += gam*c2
+    
+    ax, ay, axx, axy, ayy = [o.reshape(x.shape) for o in out]
+    return [ax, ay, axx, axy, axy, ayy]
+
+
 """ #> GALAXY PROFILES ===============
 ================================== """
 
 #> deflection angles [arcsec]
-def alpha_points(x, y, bprof):
+def alpha_points(x, y, bprof, lens=None):
+    
+    #> compiled galaxy (no subhalos / mass sheets)
+    if not bprof.get('tnfw') and not bprof.get('ms'): return alpha_points_fast(x, y, bprof, lens)
     
     #> unpacking kwargs
     angDist = bprof['angDist'] # kpc
@@ -955,7 +1315,10 @@ def alpha_points(x, y, bprof):
 
 
 #> deflection angles + jacobian [arcsec, .]
-def alpha_jac_points(x, y, bprof):
+def alpha_jac_points(x, y, bprof, lens=None):
+    
+    #> compiled galaxy (no subhalos / mass sheets)
+    if not bprof.get('tnfw') and not bprof.get('ms'): return alpha_jac_points_fast(x, y, bprof, lens)
     
     #> unpacking kwargs
     angDist = bprof['angDist'] # kpc

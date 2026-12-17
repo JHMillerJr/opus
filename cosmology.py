@@ -215,6 +215,32 @@ def linear_ER_bins(bprof, zs_min, zs_max, ER_bins, **kwargs):
     return zs_points, ER_points
 
 
+""" #> VECTORIZED DISTANCES ========
+================================== """
+
+#> gauss-legendre nodes + weights for the comoving integral
+GL_X, GL_W = np.polynomial.legendre.leggauss(48)
+
+#> comoving distance [Mpc] at each redshift
+def comoving_fast(z, cosmo=u.cosmo):
+    z  = np.atleast_1d(np.asarray(z, dtype=float))
+    zz = 0.5*z[:,None]*(GL_X[None,:] + 1)
+    iE = 1 / np.sqrt(cosmo['omega_m_0']*(1 + zz)**3 + cosmo['omega_lam_0'])
+    return (u.c_km/cosmo['h0']) * 0.5*z * (iE*GL_W).sum(axis=1) # Mpc
+
+
+#> angular diameter distance [Mpc] between z1 and z2 (arrays)
+def angDist_fast(z1, z2, cosmo=u.cosmo):
+    return (comoving_fast(z2, cosmo) - comoving_fast(z1, cosmo)) / (1 + np.asarray(z2, dtype=float)) # Mpc
+
+
+#> critical surface density [solMass/kpc^2] (arrays)
+def sigmaCrit_fast(zd, zs, cosmo=u.cosmo):
+    Dd, Ds, Dds = angDist_fast(0*np.asarray(zd), zd, cosmo), angDist_fast(0*np.asarray(zs), zs, cosmo), angDist_fast(zd, zs, cosmo)
+    kC  = ( u.c_cm**2 * Ds ) / ( 4*np.pi*u.G * Dds * Dd * u.cm_mpc ) # g/cm^2
+    return kC / u.solMass * u.cm_kpc**2                               # solMass/kpc^2
+
+
 """ #> CONVERSIONS ===================
 ================================== """
 

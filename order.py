@@ -161,6 +161,23 @@ def quad_order_comp(ims1, ims2):
     return comp, match
 
 
+#> matches the images of quad 2 to the images of quad 1 (smallest total separation)
+def match_images(ims1, ims2):
+    
+    #> imports
+    from itertools import permutations
+    
+    #> separation of every image pair
+    sep = np.hypot(ims1[:,None,0] - ims2[None,:,0],
+                   ims1[:,None,1] - ims2[None,:,1]) # arcsec
+    
+    #> every pairing & its total separation
+    perms = np.array(list(permutations(range(len(ims2)))))
+    total = sep[np.arange(len(ims1)), perms].sum(axis=1) # arcsec
+    
+    return perms[np.argmin(total)]
+
+
 """ #> ORDER PROB ====================
 ================================== """
 
@@ -294,14 +311,8 @@ def delay_order_mc(ims, delays, cov, draws=1000, **kwargs):
     #> arrival times (t_AX  = t_A - t_X)
     times = np.hstack([np.zeros((draws, 1)), -samples]) # days
     
-    #> angular slot of each image around the lens
-    ang  = np.arctan2(ims[:,1] - origin[1], # y
-                      ims[:,0] - origin[0]) # x
-    slot = np.argsort(np.argsort(ang))      # sorted angles
-    
-    #> checks to ensure physical draws (i.e., m, s, m, s -- from sorted angles)
-    first2 = np.argsort(times, axis=1)[:,:2]
-    ok     = np.abs(slot[first2[:,0]] - slot[first2[:,1]]) == 2
+    #> True=physical, False=unphysical
+    ok    = TDPhysical(times, ims, origin)
     
     #> arrival rank of each image (A, B, C, D) in every physical draw
     ranks = np.argsort(np.argsort(times[ok], axis=1), axis=1) + 1
@@ -317,6 +328,23 @@ def delay_order_mc(ims, delays, cov, draws=1000, **kwargs):
     
     return {'orders': orders, 'probs': probs, 'accepted': ok.mean()}
 
+
+#> returns if config is physical or not
+def TDPhysical(times, ims, origin):
+    
+    #> angular slot of each image around the lens
+    ang  = np.arctan2(ims[:,1] - origin[1], # y
+                      ims[:,0] - origin[0]) # x
+    slot = np.argsort(np.argsort(ang))      # sorted angles
+    
+    #> checks to ensure physical draws (i.e., m, s, m, s -- from sorted angles)
+    first2 = np.argsort(times, axis=1)[:,:2]
+    return np.abs(slot[first2[:,0]] - slot[first2[:,1]]) == 2
+
+
+#> arrival ranks of each image --> image labels in arrival order
+def rank_labels(ranks, labels='ABCD'):
+    return ''.join(np.array(list(labels))[np.argsort(ranks)])
 
 #> probability that the morph & delay orders agree
 def order_match_prob(out_mo, out_dt):

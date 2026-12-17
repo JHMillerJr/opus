@@ -6,10 +6,13 @@
 ================================== """
 
 #> standard imports
+import json
 import numpy as np
 import pandas as pd
 from scipy.optimize import brentq
+from scipy.stats import skewnorm, gennorm
 from scipy.integrate import cumulative_trapezoid
+from functools import lru_cache
 
 #> modules
 import cosmology
@@ -25,6 +28,15 @@ from colossus.lss import mass_function
 maxTries = 100
 fontsize, labelpad = 15, 10
 obs_redshift_file = '../observed_quads/data/combined/redshifts.csv'
+oh25_loc = './modules/multipoleprior/multipoleprior/params_for_prior.json' # 2025 oh multipole prior fits
+
+#> oh 2025 bounds
+OH25_LIMITS = {'z_min':   0.40,
+               'z_max':   0.99,
+               'x3_min': -0.05,
+               'x3_max':  0.05,
+               'x4_min': -0.05,
+               'x4_max':  0.05}
 
 
 """ #> DRAWING SAMPLES ===============
@@ -39,6 +51,11 @@ def sample_priors(numGals, **kwargs):
     seed      = kwargs.get('seed', None)        # random seed
     df_in     = kwargs.get('df_in', None)       # galaxy values for priors that are off (log10_M_vir, c_vir, log10_M_star, R_eff)
     redraw    = kwargs.get('redraw', None)      # redraw(inds) --> new df_in rows for rejected galaxies (varied params)
+    
+    #> fast sampler (every mass prior on, nothing else redrawn)
+    if kwargs.get('fast', True) and priorDict['nfw'] and priorDict['hern'] and redraw is None:
+        return sample_priors_fast(numGals, **kwargs)
+    if priorDict.get('oh25'): error.phrase('oh25 priors need the fast sampler (nfw + hern priors on, nothing redrawn)')
     
     #> checking the galaxy values
     need = {'nfw': ['log10_M_vir', 'c_vir'], 'hern': ['log10_M_star', 'R_eff']}
@@ -72,8 +89,9 @@ def sample_priors(numGals, **kwargs):
             df[need['hern']] = df_in[need['hern']].to_numpy(dtype=float)
             df['mstar_nsig'], df['re_nsig'] = lookup_nsig(df) # sigma offsets (look-up coordinates)
         
-        #> axis ratio (look-up corrections)
-        if df_in is not None and 'axisrat' in df_in: df['axisrat'] = df_in['axisrat'].to_numpy(dtype=float)
+        #> axis ratios + shear (look-up corrections)
+        for c in ['axisrat', 'axisrat_h', 'g', 'tg']:
+            if df_in is not None and c in df_in: df[c] = df_in[c].to_numpy(dtype=float)
         
         return df
     
@@ -545,6 +563,508 @@ def assign_redshifts(numGals, method='2D', **kwargs):
     return np.vstack([z_sample,z_remaining])
 
 
+
+""" #> FAST SAMPLING =================
+================================== """
+
+#> shuntov 2022 table F.1 per lens-redshift bin: logM_1, logM_star_0, beta, delta, gamma, sigma_logM
+SHMR_ZBINS  = np.array([0.5, 0.8, 1.1, 1.5, 2.0])
+SHMR_COEFFS = np.array([[12.629, 10.855, 0.487, 0.935, 1.939, 0.268],
+                        [12.793, 10.927, 0.502, 0.802, 3.132, 0.293],
+                        [12.730, 11.013, 0.454, 1.109, 1.925, 0.250],
+                        [12.673, 10.967, 0.393, 0.746, 0.335, 0.167],
+                        [12.787, 11.04,  0.41,  0.716, 1.312, 0.211]])
+
+
+#> halo cdf table on a lens-redshift grid (built once per cosmology + mass range)
+@lru_cache(maxsize=None)
+def halo_cdf_table(h, Om0, log10Mmin=11.5, log10Mmax=14.5, mdef='vir', ngrid=4096, dz=0.01, zmin=0.0, zmax=2.0):
+    
+    #> lens-redshift grid
+    zg = np.linspace(zmin, zmax, int(round((zmax - zmin)/dz)) + 1)
+    
+    #> cdf of each row
+    rows = [halo_cdf(z, h, log10Mmin, log10Mmax, mdef, ngrid, trim=False) for z in zg]
+    
+    return zg, rows[0][0], np.array([r[1] for r in rows])
+
+
+#> halo cdf of each galaxy at log10 masses [solMass] (cdf linear in zl between rows)
+def hmf_cdf_at(zl, log10M, table, h):
+    
+    #> neighbouring rows
+    zg, lnm, F = table
+    i = np.clip(np.searchsorted(zg, zl) - 1, 0, len(zg) - 2)
+    w = np.clip((zl - zg[i]) / (zg[i+1] - zg[i]), 0, 1)
+    
+    #> masses on the lnM grid
+    x = (np.log(10**np.asarray(log10M) * h) - lnm[0]) / (lnm[1] - lnm[0])
+    j = np.clip(np.floor(x).astype(int), 0, len(lnm) - 2)
+    t = np.clip(x - j, 0, 1)
+    
+    #> cdf of both rows, mixed
+    Fi  = F[i[:,None], j]*(1 - t) + F[i[:,None], j + 1]*t
+    Fi1 = F[i[:,None] + 1, j]*(1 - t) + F[i[:,None] + 1, j + 1]*t
+    
+    return (1 - w[:,None])*Fi + w[:,None]*Fi1, i, w
+
+
+#> inverse halo cdf [ln(solMass/h)] (bisection on the mixed rows, then linear)
+def hmf_invert(u, i, w, table):
+    
+    #> declarations
+    zg, lnm, F = table
+    lo = np.zeros(len(u), dtype=int)
+    hi = np.full(len(u), len(lnm) - 1)
+    
+    #> bisection
+    for _ in range(int(np.ceil(np.log2(len(lnm) - 1)))):
+        mid = (lo + hi) // 2
+        Fm  = (1 - w)*F[i, mid] + w*F[i + 1, mid]
+        go  = Fm <= u
+        lo  = np.where(go, mid, lo)
+        hi  = np.where(go, hi, mid)
+    
+    #> linear inside the bracket
+    F0 = (1 - w)*F[i, lo] + w*F[i + 1, lo]
+    F1 = (1 - w)*F[i, hi] + w*F[i + 1, hi]
+    t  = np.where(F1 > F0, (u - F0) / np.where(F1 > F0, F1 - F0, 1), 0)
+    
+    return lnm[lo] + np.clip(t, 0, 1)*(lnm[1] - lnm[0])
+
+
+#> look-up tables stacked by lens redshift + envelope nodes
+@lru_cache(maxsize=None)
+def fast_lookup_tables(loc, max_er=2.4):
+    
+    #> grids
+    bins = lookup.load_lookup_grid_newt(loc)
+    nzl, nzs = len(bins['zl']), len(bins['zs'])
+    nh, nm, nr = len(bins['logmvir']), len(bins['mstar_nsig']), len(bins['re_nsig'])
+    
+    #> tables (zl, zs, logmvir, mstar_nsig, re_nsig, values)
+    T = np.stack([lookup.load_model_table_newt(izl, loc, max_er) for izl in range(nzl)])
+    T = np.ascontiguousarray(T.reshape(nzl, nzs, nh, nm, nr, len(lookup.valCols)))
+    lookup.load_model_table_newt.cache_clear()
+    
+    #> largest quad ratio + einstein radius over the scatter axes
+    import warnings
+    with np.errstate(invalid='ignore', divide='ignore'), warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        ratio = np.where(T[:,:,:,:,:,2] > 0, T[:,:,:,:,:,1] / T[:,:,:,:,:,2], 0.0)
+        R     = np.nan_to_num(np.nanmax(ratio, axis=(3, 4)), nan=0.0)
+        E     = np.nan_to_num(np.nanmax(T[:,:,:,:,:,0], axis=(3, 4)), nan=-np.inf)
+    
+    return bins, T, R, E
+
+
+#> nearest grid index
+def nearest_index(x, grid):
+    i1 = np.clip(np.searchsorted(grid, x), 1, len(grid) - 1)
+    i0 = i1 - 1
+    i  = np.where(x - grid[i0] <= grid[i1] - x, i0, i1)
+    i  = np.where(x <= grid[0], 0, i)
+    return np.where(x >= grid[-1], len(grid) - 1, i)
+
+
+#> look-up values of candidates (ER, q_area, q_area_max, r_area, t_area)
+def fast_lookup(izl, izs, logmvir, mstar_nsig, re_nsig, bins, T):
+    
+    #> grid (redshift cells by index) + points
+    axes = [np.arange(T.shape[0]), np.arange(T.shape[1]), bins['logmvir'], bins['mstar_nsig'], bins['re_nsig']]
+    pts  = np.column_stack((izl, izs, logmvir, mstar_nsig, re_nsig)).astype(float)
+    
+    return lookup.interp_grid(*lookup.pack_axes(axes), T.reshape(-1, T.shape[-1]), pts)
+
+
+#> envelope cells in log10 M_vir: edges + the look-up nodes of each cell
+def envelope_cells(nodes, lo, hi):
+    
+    #> edges
+    edges = np.unique(np.concatenate(([lo, hi], nodes[(nodes > lo) & (nodes < hi)])))
+    mid   = 0.5*(edges[:-1] + edges[1:])
+    
+    #> nodes covering each cell
+    j  = np.clip(np.searchsorted(nodes, mid) - 1, 0, len(nodes) - 2)
+    n0 = np.where(mid <= nodes[0], 0, np.where(mid >= nodes[-1], len(nodes) - 1, j))
+    n1 = np.where(mid <= nodes[0], 0, np.where(mid >= nodes[-1], len(nodes) - 1, j + 1))
+    
+    return edges, n0, n1
+
+
+#> largest q corrections of each galaxy (over rho): f_q_area / normalization, f_ER
+def q_bounds(q_n, q_h, q_min, g=0.0, tg=0.0):
+    
+    #> fits
+    qf   = lookup.load_qfactor()
+    rho  = 10**qf['lrho']
+    q_lo = qf['q'][0] if q_min is None else q_min
+    
+    #> every rho node
+    n         = len(q_n)
+    q_n, q_h, g, tg = [np.repeat(np.broadcast_to(v, n), len(rho)) for v in (q_n, q_h, g, tg)]
+    f_ER, f_q = lookup.q_factors(q_n, q_h, np.tile(rho, n), g, tg)
+    f_ER, f_q = f_ER.reshape(n, -1), f_q.reshape(n, -1)
+    
+    return f_q.max(axis=1) / lookup.q_factor_max(q_lo), f_ER.max(axis=1)
+
+
+#> stellar masses [solMass] from the shmr (inverse tabulated per redshift bin)
+def stellar_mass_fast(M_virs, zls, nsig, sigma_logM=None, n=70001):
+    
+    #> declarations
+    h_shuntov = 0.7
+    ib = np.searchsorted(SHMR_ZBINS, zls, side='right')
+    if np.any(ib >= len(SHMR_ZBINS)): error.phrase(f'Lens redshift of {np.max(zls)} is beyond z=2')
+    
+    #> forward relation on a fine grid (log10(solMass/h^2))
+    x = np.linspace(np.log10(1e6*h_shuntov**2), np.log10(1e13*h_shuntov**2), n)
+    logM_vir  = np.log10(M_virs*h_shuntov)
+    logM_star = np.empty(len(zls))
+    for b in np.unique(ib):
+        logM_1, logM_star_0, beta, delta, gamma, _ = SHMR_COEFFS[b]
+        ratio = 10**(x - logM_star_0)
+        y     = logM_1 + beta*np.log10(ratio) + ratio**delta/(1 + ratio**(-gamma)) - 0.5
+        m     = ib == b
+        logM_star[m] = np.interp(logM_vir[m], y, x)
+    
+    #> scatter
+    sig = SHMR_COEFFS[ib, 5] if sigma_logM is None else sigma_logM
+    
+    return 10**(logM_star + nsig*sig) / h_shuntov**2 # solMass
+
+
+#> effective radii [kpc] from the mowla 2018 msr
+def eff_radius_fast(M_stars, zls, nsig):
+    logA = -0.52*np.log10(1 + zls) + 0.31
+    return 10**(logA + 0.57*np.log10(M_stars/5e10) + nsig*0.25) # kpc
+
+
+#> vectorized rejection sampling of the priors w/ an envelope on the halo mass
+def sample_priors_fast(numGals, **kwargs):
+    
+    #> kwargs
+    seed      = kwargs.get('seed', None)             # random seed
+    redshifts = kwargs.get('redshifts', None)        # (numGals, 2) redshifts, None = drawn
+    df_in     = kwargs.get('df_in', None)            # axis ratios
+    nph       = kwargs.get('nph', 50)                # half grid width
+    rpix      = kwargs.get('r_pix_percentage', 0.5)  # ER fraction of the grid
+    q_min     = kwargs.get('q_min', None)            # axis-ratio prior lower edge
+    max_er    = kwargs.get('max_er', 2.4)            # max ER for area normalization
+    max_tries = kwargs.get('max_tries', 100_000)     # tries before a galaxy is replaced
+    max_cands = kwargs.get('max_cands', 200_000)     # candidates per round
+    cosmo     = kwargs.get('cosmo', u.cosmo)         # cosmology
+    log10Mmin = kwargs.get('hmf_log10Mmin', 11.5)    # min log10(M/solM)
+    log10Mmax = kwargs.get('hmf_log10Mmax', 14.5)    # max log10(M/solM)
+    mdef      = kwargs.get('mdef', 'vir')            # halo mass definition
+    ngrid     = kwargs.get('hmf_ngrid', 4096)        # hmf grid
+    msr       = kwargs.get('msr_method', '18mowla')  # stellar mass-size relation
+    verbose   = kwargs.get('verbose', False)         # prints
+    envelope  = kwargs.get('envelope', True)         # envelope on the halo mass (False = plain rejection)
+    oh25      = (kwargs.get('priorDict') or {}).get('oh25', False) # oh 2025 axis ratios + multipoles
+    q_nfw     = kwargs.get('oh25_nfw', None)         # nfw axis-ratio std, min, max
+    shear     = kwargs.get('shear', None)            # ex shear settings (drawn w/ the oh 2025 axis ratios)
+    theta_h   = kwargs.get('theta_h', 0.0)           # light position angle [deg]
+    
+    #> selection
+    selDict = kwargs.get('selDict', None) or {'res':  {'on': kwargs.get('sel_res', True)},
+                                              'slcs': {'on': kwargs.get('sel_slcs', True)}}
+    res_on  = selDict['res']['on']
+    slcs_on = selDict['slcs']['on']
+    ER_res  = selDict['res'].get('ER_resolution', kwargs.get('ER_resolution', 0.15))
+    
+    #> random seed
+    np.random.seed(seed)
+    
+    #> redshifts (only drawn ones can be replaced)
+    if redshifts is None: z_drawn = np.ones(numGals, dtype=bool)
+    else: z_drawn = np.broadcast_to(np.all(np.array(redshifts, dtype=object).reshape(-1,2) == None, axis=1), numGals).copy()
+    z = draw_redshifts(numGals, **kwargs)
+    
+    #> tables
+    loc = kwargs['lookup_loc'] if 'lookup_loc' in kwargs else lookup.lookup_dir_newt(mdef)
+    bins, T, Rnode, Enode = fast_lookup_tables(loc, max_er)
+    ccosmo = cosmology.colossus_cosmology(cosmo)
+    h      = ccosmo.H0 / 100
+    table  = halo_cdf_table(h, ccosmo.Om0, log10Mmin, log10Mmax, mdef, ngrid)
+    edges, n0, n1 = envelope_cells(bins['logmvir'], log10Mmin, log10Mmax)
+    
+    #> axis ratios (nfw, hernquist)
+    q  = None if oh25 or df_in is None or 'axisrat' not in df_in else df_in['axisrat'].to_numpy(dtype=float)
+    qh = None if q is None else df_in.get('axisrat_h', df_in['axisrat']).to_numpy(dtype=float)
+    if oh25: q_min = min(oh25_fit(**kwargs)[1]['z_min'], q_nfw['min'])
+    
+    #> shear (fixed per galaxy, or drawn w/ the oh 2025 axis ratios)
+    gs  = df_in['g'].to_numpy(dtype=float)  if df_in is not None and 'g'  in df_in else np.zeros(numGals)
+    tgs = df_in['tg'].to_numpy(dtype=float) if df_in is not None and 'tg' in df_in else np.zeros(numGals)
+    
+    #> q-correction bounds
+    w, bbar, cap = None, 1.0, 1.0
+    if q is not None: B_all, FER_all = q_bounds(q, qh, q_min, gs, tgs - theta_h)
+    elif oh25:
+        qf     = lookup.load_qfactor()
+        axes   = (qf['q'], qf['q'], qf['g'], qf['tg'])
+        nodes  = [a.ravel() for a in np.meshgrid(*axes, indexing='ij')]
+        B, FER = q_bounds(nodes[0], nodes[1], q_min, nodes[2], nodes[3])
+        B_all, FER_all = np.ones(numGals), np.full(numGals, FER.max())
+        
+        #> oh 2025 axis ratios + shear drawn w/ weight w(q_n, q_h, g, tg)
+        if envelope and slcs_on:
+            grid = lookup.pack_axes(axes)
+            def w(q_n, q_h, g, tg):
+                pts = np.column_stack((q_n, q_h, g, lookup.fold_angle(tg - theta_h)))
+                return lookup.interp_grid(*grid, B[:,None], pts)[:,0]
+            bbar = w(*oh25_axisrat(100_000, q_nfw, **kwargs)).mean()
+            cap  = np.inf
+    else:             B_all, FER_all = np.ones(numGals), np.ones(numGals)
+    
+    #> outputs
+    cols = ['log10_M_vir', 'mstar_nsig', 're_nsig', 'ER', 'q_area', 'q_area_max', 'p_quad', 'axisrat', 'axisrat_h', 'g', 'theta_g']
+    out  = {c: np.full(numGals, np.nan) for c in cols}
+    sel  = np.zeros(numGals, dtype=bool)
+    
+    #> rejection rounds
+    tries   = np.zeros(numGals)
+    pending = np.arange(numGals)
+    K, rounds, ncand, nrep, nviol = 8, 0, 0, 0, 0
+    while len(pending) and rounds < 100_000:
+        rounds += 1
+        g = pending
+        
+        #>>># ENVELOPE OF EACH GALAXY #<<<#
+        
+        #> look-up redshift cells
+        izl = nearest_index(z[g,0], bins['zl'])
+        izs = nearest_index(z[g,1], bins['zs'])
+        
+        #> hmf mass + bound in each cell
+        Fe, iz, wz = hmf_cdf_at(z[g,0], edges, table, h)
+        Pk = np.clip(np.diff(Fe, axis=1), 0, None)
+        Ek = np.ones_like(Pk)
+        if slcs_on and envelope: Ek = np.minimum(cap, B_all[g,None]*np.maximum(Rnode[izl,izs][:,n0], Rnode[izl,izs][:,n1]))
+        if res_on and envelope: Ek = np.where(FER_all[g,None]*np.maximum(Enode[izl,izs][:,n0], Enode[izl,izs][:,n1]) >= ER_res, Ek, 0.0)
+        W = Ek*Pk
+        Z = W.sum(axis=1)
+        
+        #>>># CANDIDATES #<<<#
+        
+        #> galaxies that can be accepted, K candidates each
+        live = np.flatnonzero(Z > 0)
+        K    = int(min(K, max(1, max_cands // max(len(live), 1))))
+        gi   = np.repeat(live, K)
+        ncand += len(gi)
+        
+        #> cell, then mass inside the cell
+        cw  = np.cumsum(W[live], axis=1)
+        uc  = np.random.random(len(gi)) * Z[gi]
+        k   = np.minimum((np.repeat(cw, K, axis=0) <= uc[:,None]).sum(axis=1), Pk.shape[1] - 1)
+        uu  = Fe[gi, k] + np.random.random(len(gi))*Pk[gi, k]
+        lnM = hmf_invert(uu, iz[gi], wz[gi], table)
+        logM = lnM/np.log(10) - np.log10(h)
+        
+        #> scatter offsets + look-up
+        nsm  = np.random.normal(size=len(gi))
+        nsr  = np.random.normal(size=len(gi))
+        vals = fast_lookup(izl[gi], izs[gi], logM, nsm, nsr, bins, T)
+        
+        #> axis ratios + shear
+        qn_c = q[g[gi]]  if q is not None else np.full(len(gi), np.nan)
+        qh_c = qh[g[gi]] if q is not None else np.full(len(gi), np.nan)
+        g_c, tg_c = gs[g[gi]], tgs[g[gi]]
+        if oh25: qn_c, qh_c, g_c, tg_c = oh25_axisrat(len(gi), q_nfw, w, **kwargs)
+        wq = w(qn_c, qh_c, g_c, tg_c) if w is not None else 1.0
+        
+        #> q corrections
+        if q is not None or oh25: ER, qa, qam = lookup.q_correct(vals, qn_c, qh_c, q_min, g_c, tg_c - theta_h)
+        else:                     ER, qa, qam = vals[:,0], vals[:,1], vals[:,2]
+        p_quad = lookup.quad_probability(qa, qam)
+        
+        #> selection (accept w/ p_quad / bound)
+        acc = np.ones(len(gi), dtype=bool)
+        if res_on:  acc &= (ER >= ER_res) & np.isfinite(ER)
+        if slcs_on:
+            bound  = Ek[gi, k]*wq
+            nviol += int(np.sum(acc & (p_quad > bound + 1e-12)))
+            acc   &= np.random.random(len(gi))*bound < p_quad
+        
+        #>>># FIRST ACCEPTED CANDIDATE OF EACH GALAXY #<<<#
+        
+        A     = acc.reshape(len(live), K)
+        has   = A.any(axis=1)
+        first = np.arange(len(live))*K + A.argmax(axis=1)
+        take  = first[has]
+        gal   = g[live[has]]
+        for c, v in zip(cols, [logM, nsm, nsr, ER, qa, qam, p_quad, qn_c, qh_c, g_c, tg_c]): out[c][gal] = v[take]
+        sel[gal] = True
+        
+        #> last candidate of the others (kept if they are never accepted)
+        last = first[~has]
+        for c, v in zip(cols, [logM, nsm, nsr, ER, qa, qam, p_quad, qn_c, qh_c, g_c, tg_c]): out[c][g[live[~has]]] = v[last]
+        
+        #>>># GALAXIES THAT CANNOT BE ACCEPTED #<<<#
+        
+        #> equivalent tries of the plain sampler
+        tries[g[live]] += K / (Z[live]*bbar)
+        stuck = np.zeros(len(g), dtype=bool)
+        stuck[live[~has]] = tries[g[live[~has]]] >= max_tries
+        stuck[Z <= 0] = True
+        
+        #> replacing (new redshifts) if drawn, otherwise left unaccepted
+        new = g[stuck & z_drawn[g]]
+        if len(new):
+            z[new] = draw_redshifts(len(new), **(kwargs | {'redshifts': None}))
+            tries[new] = 0
+            nrep += len(new)
+        
+        #> still pending
+        keep    = np.ones(len(g), dtype=bool)
+        keep[live[has]] = False
+        keep[stuck & ~z_drawn[g]] = False
+        pending = g[keep]
+        K = min(2*K, 4096)
+    
+    #>>># ACCEPTED GALAXY PROPERTIES #<<<#
+    
+    #> halo
+    M_vir = 10**out['log10_M_vir']                          # solMass
+    c_vir = mass_c_rel(M_vir, z[:,0], **kwargs)             # []
+    
+    #> stars
+    M_star = stellar_mass_fast(M_vir, z[:,0], out['mstar_nsig'], kwargs.get('sigma_logM', None))
+    if msr == '18mowla': R_eff = eff_radius_fast(M_star, z[:,0], out['re_nsig'])
+    else: R_eff = {'14wel': mass_r_relation_14wel, '25cook': mass_r_relation_25cook}[msr](M_star, z[:,0], nsig=out['re_nsig'])
+    
+    #> dataframe (same columns as sample_priors)
+    df = pd.DataFrame({'zl':           z[:,0],
+                       'zs':           z[:,1],
+                       'log10_M_vir':  out['log10_M_vir'],
+                       'c_vir':        c_vir,
+                       'log10_M_star': np.log10(M_star),
+                       'R_eff':        R_eff,
+                       'mstar_nsig':   out['mstar_nsig'],
+                       're_nsig':      out['re_nsig']})
+    if q is not None or oh25: df['axisrat'], df['axisrat_h'] = out['axisrat'], out['axisrat_h']
+    if shear is not None:     df['g'], df['theta_g'] = out['g'], out['theta_g']
+    df['ER']         = out['ER']
+    df['q_area']     = out['q_area']
+    df['q_area_max'] = out['q_area_max']
+    df['p_quad']     = out['p_quad']
+    df['pix_arc']    = lookup.pixel_scale(out['ER'], nph, rpix)
+    df['sel']        = sel
+    
+    #> oh 2025 multipoles
+    if oh25:
+        q_h = np.nan_to_num(out['axisrat_h'], nan=1.0)
+        df['a3'], df['theta3'], df['a4'], df['theta4'] = oh25_mult(q_h, **kwargs)
+    
+    #> prints
+    df.attrs['fast'] = {'rounds': rounds, 'candidates': ncand, 'replaced': nrep, 'violations': nviol}
+    if verbose: print(f'> Fast priors: {rounds} rounds, {ncand} candidates, {nrep} replaced, {nviol} bound violations')
+    if any(~sel): error.highlight(f'Could not find accepted samples for {sum(~sel)} galaxies')
+    
+    return df
+
+
+""" #> OH 2025 SHAPES ================
+================================== """
+
+#> oh 2025 fits
+@lru_cache(maxsize=None)
+def oh25_json(loc=oh25_loc):
+    with open(loc) as f: return json.load(f)
+
+
+#> oh 2025 fits + bounds
+def oh25_fit(**kwargs):
+    fit = oh25_json()
+    return fit['params'], fit['limits'] | OH25_LIMITS | kwargs.get('oh25_limits', {})
+
+
+#> rvs(i) for indices i, redrawn until inside [lo, hi]
+def trunc_rvs(rvs, n, lo, hi):
+    x, i = np.full(n, np.nan), np.arange(n)
+    while len(i):
+        x[i] = rvs(i)
+        i    = i[(x[i] < lo) | (x[i] > hi)]
+    return x
+
+
+#> hernquist axis ratios
+def oh25_q(n, **kwargs):
+    
+    #> fits
+    p, l = oh25_fit(**kwargs)
+    
+    #> skew normal
+    rvs = lambda i: skewnorm.rvs(p['alpha_Z'], p['xi_Z'], p['omega_Z'], size=len(i))
+    
+    return trunc_rvs(rvs, n, l['z_min'], l['z_max'])
+
+
+#> nfw + hernquist axis ratios + shear, kept w/ probability w(q_n, q_h, g, tg)
+def oh25_axisrat(n, q_nfw, w=None, **kwargs):
+    
+    #> declarations
+    out, rate = [np.empty(0)]*4, 1.0
+    
+    #> hernquist from oh 2025, nfw around it, shear from paramRanges
+    while len(out[0]) < n:
+        m     = int(1.2*(n - len(out[0]))/rate) + 1
+        h     = oh25_q(m, **kwargs)
+        nn    = trunc_rvs(lambda j: np.random.normal(h[j], q_nfw['std']), m, q_nfw['min'], q_nfw['max'])
+        g, tg = draw_shear(m, kwargs.get('shear', None))
+        keep  = np.random.random(m) < w(nn, h, g, tg) if w is not None else np.ones(m, dtype=bool)
+        rate  = max(keep.mean(), 0.01)
+        out   = [np.r_[o, v[keep]] for o, v in zip(out, (nn, h, g, tg))]
+    
+    return [o[:n] for o in out]
+
+
+#> ex shear strength + angle [deg] from paramRanges' ex settings (none if shear is None)
+def draw_shear(n, shear):
+    
+    #> no shear
+    if shear is None: return np.zeros(n), np.zeros(n)
+    
+    #> declarations
+    norm, theta = shear['norm'], shear['theta']
+    lo, hi      = np.log10(norm['min'] or 1e-300), np.log10(norm['max'])
+    
+    #> strength (truncated log-normal, fixed if not varied)
+    g = np.full(n, float(norm['init']))
+    if norm['fit']: g = 10**trunc_rvs(lambda j: np.random.normal(np.log10(norm['init']), norm['std'], len(j)), n, lo, hi)
+    
+    #> angle (uniform, fixed if not varied)
+    tg = np.full(n, float(theta['init']))
+    if theta['fit']: tg = np.random.uniform(theta['min'], theta['max'], n)
+    
+    return g, tg
+
+
+#> m=3, m=4 amplitudes and angles | q
+def oh25_mult(q, **kwargs):
+    
+    #> fits
+    p, l = oh25_fit(**kwargs)
+    n    = len(q)
+    spl  = lambda k, m, x: np.interp(x, p[f'{k}_x_ctrl_{m}'], p[f'{k}_y_ctrl_{m}'])
+    
+    #> m=3: gaussian amplitude, uniform angle
+    s3 = spl('sigma_z', 3, q)
+    a3 = trunc_rvs(lambda i: np.random.normal(0, s3[i]), n, l['x3_min'], l['x3_max'])
+    t3 = np.random.uniform(l['y3_min'], l['y3_max'], n)                                      # rad
+    
+    #> m=4: skew-normal amplitude
+    al, xi, om = spl('alpha_z', 4, q), spl('xi_z', 4, q), spl('omega_z', 4, q)
+    a4 = trunc_rvs(lambda i: skewnorm.rvs(al[i], xi[i], om[i]), n, l['x4_min'], l['x4_max'])
+    
+    #> m=4: generalized gaussian angle | a4
+    sc, be = spl('alpha', 4, a4), spl('beta', 4, a4)
+    t4 = trunc_rvs(lambda i: gennorm.rvs(be[i], scale=sc[i]), n, l['y4_min'], l['y4_max'])   # rad
+    
+    return a3, np.degrees(t3), a4, np.degrees(t4)
+
+
 """ #> HALO MASS FN ==================
 ================================== """
 
@@ -586,7 +1106,7 @@ def halo_mass_fn(zls, cosmo=u.cosmo, **kwargs):
 
 #> obtaining colossus mass function and cdf
 # https://bdiemer.bitbucket.io/colossus/lss_mass_function.html#lss.mass_function.massFunction
-def halo_cdf(zl, h, log10Mmin=11.5, log10Mmax=14.5, mdef='vir', ngrid=4096):
+def halo_cdf(zl, h, log10Mmin=11.5, log10Mmax=14.5, mdef='vir', ngrid=4096, trim=True):
     
     #> logarithmic mass grid
     lnMmin = np.log(h * 10**log10Mmin)       # changing to solM/h and base e
@@ -613,6 +1133,9 @@ def halo_cdf(zl, h, log10Mmin=11.5, log10Mmax=14.5, mdef='vir', ngrid=4096):
     if cdf[-1] <= 0: error.phrase('HMF is zero over the selected mass range!')
     cdf /= cdf[-1] # normalizing based on total comoving numer density of halos in the selected mass interval
                    # i.e., normalizing between (0, 1)
+    
+    #> full grid (halo cdf table)
+    if not trim: return lnm, cdf
     
     #> removing repeated values in the high-mass tail
     #> i.e., keeping only positively increasing cdf values

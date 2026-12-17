@@ -15,6 +15,10 @@ import pandas as pd
 
 #> caching
 from functools import lru_cache
+
+#> numba (optional)
+try:    from numba import njit
+except ImportError: njit = lambda **kwargs: (lambda f: f)
 from itertools import product
 
 #> adding dir to sys paths
@@ -59,6 +63,7 @@ def complete_newt(loc):
 
 
 #> look-up directory for a halo mass definition
+@lru_cache(maxsize=None)
 def lookup_dir_newt(mdef='vir'):
 
     #> imports
@@ -126,52 +131,100 @@ def load_model_table_newt(izl, loc=lookup_locs_newt['vir'], max_er=2.4):
 """ #> AXIS-RATIO CORRECTIONS ========
 ================================== """
 
-#> loads the f(q, log10 rho) fits
+#> axes padded into one array + their sizes (for interp_grid)
+def pack_axes(axes):
+    sizes = np.array([len(a) for a in axes])
+    nodes = np.zeros((len(axes), sizes.max()))
+    for k, a in enumerate(axes): nodes[k,:len(a)] = a
+    return nodes, sizes
+
+
+#> multilinear interpolation of vals (nodes in c order, one column per quantity) at pts, clipped to the grid
+@njit(cache=True)
+def interp_grid(nodes, sizes, vals, pts):
+    
+    #> declarations
+    n, d = pts.shape
+    out  = np.zeros((n, vals.shape[1]))
+    lo   = np.zeros(d, np.int64)
+    t    = np.zeros(d)
+    
+    #> strides of the flattened grid
+    stride = np.ones(d, np.int64)
+    for k in range(d - 2, -1, -1): stride[k] = stride[k+1]*sizes[k+1]
+    
+    #> each point
+    for i in range(n):
+        
+        #> lower node + fraction on each axis
+        for k in range(d):
+            x     = min(max(pts[i,k], nodes[k,0]), nodes[k,sizes[k]-1])
+            lo[k] = min(np.searchsorted(nodes[k,:sizes[k]], x, side='right') - 1, sizes[k] - 2)
+            t[k]  = (x - nodes[k,lo[k]]) / (nodes[k,lo[k]+1] - nodes[k,lo[k]])
+        
+        #> weighted sum over the 2^d corners
+        for c in range(2**d):
+            w, idx = 1.0, 0
+            for k in range(d):
+                b    = (c >> k) & 1
+                w   *= t[k] if b else 1.0 - t[k]
+                idx += (lo[k] + b)*stride[k]
+            if w == 0: continue
+            for m in range(vals.shape[1]): out[i,m] += w*vals[idx,m]
+    
+    return out
+
+
+#> shear angle from the light major axis, folded to [0, 90] deg
+def fold_angle(tg): return np.abs((np.asarray(tg, dtype=float) + 90) % 180 - 90)
+
+
+#> loads the f(q_n, q_h, g, tg, log10 rho) fits
 @lru_cache(maxsize=None)
 def load_qfactor(loc=qfactor_loc):
 
-    #> imports
-    from scipy.interpolate import RegularGridInterpolator as rgi
-
     #> fits
     with open(loc) as f: fit = json.load(f)
-    q, lrho = np.asarray(fit['q']), np.asarray(fit['lrho'])
+    axes = [np.asarray(fit[k], dtype=float) for k in ['q', 'q', 'g', 'tg', 'lrho']]
+    f_q  = np.asarray(fit['f_q_area'])
 
-    return {'q':        q,
-            'lrho':     lrho,
-            'f_ER':     rgi((q, lrho), np.asarray(fit['f_ER'])),      # ER(q)/ER(q_ref)
-            'f_q_area': rgi((q, lrho), np.asarray(fit['f_q_area']))}  # q_area(q)/q_area(q_ref)
+    return {'q':        axes[0],
+            'g':        axes[2],
+            'tg':       axes[3],
+            'lrho':     axes[4],
+            'f_q_grid': f_q,                                                   # f_q_area at the nodes
+            'grid':     pack_axes(axes),                                       # padded axes + sizes
+            'vals':     np.column_stack((np.ravel(fit['f_ER']), f_q.ravel()))} # f_ER, f_q_area at the nodes
 
 
-#> f_ER, f_q_area at axis ratio q and rho = r_area/t_area (at q_ref); clipped to the calibrated range
-def q_factors(q, rho, loc=qfactor_loc):
+#> f_ER, f_q_area at axis ratios q_n (nfw), q_h (hernquist), shear g at angle tg [deg] from the light major axis and rho = r_area/t_area (at q_ref)
+def q_factors(q_n, q_h, rho, g=0.0, tg=0.0, loc=qfactor_loc):
 
     #> fits
     qf = load_qfactor(loc)
 
-    #> points (clipped)
-    q    = np.clip(q, qf['q'][0], qf['q'][-1])
-    lrho = np.clip(np.log10(rho), qf['lrho'][0], qf['lrho'][-1])
-    pts  = np.column_stack((q, lrho))
+    #> points (clipped to the calibrated range in interp_grid)
+    pts = np.column_stack(np.broadcast_arrays(q_n, q_h, g, fold_angle(tg), np.log10(rho))).astype(float)
+    f   = interp_grid(*qf['grid'], qf['vals'], pts)
 
-    return qf['f_ER'](pts), qf['f_q_area'](pts)
+    return f[:,0], f[:,1]
 
 
-#> largest f_q_area at q (over rho), so p_quad <= 1 for every galaxy
+#> largest f_q_area at axis ratios >= q (every shear and rho), so p_quad <= 1 for every galaxy
 def q_factor_max(q, loc=qfactor_loc):
 
     #> fits
-    qf  = load_qfactor(loc)
-    rho = 10**qf['lrho']
+    qf = load_qfactor(loc)
+    i  = max(np.searchsorted(qf['q'], q, side='right') - 1, 0)
 
-    #> f_q_area at every rho bin
-    f_q = q_factors(np.full(len(rho), q), rho, loc)[1]
+    #> largest node (the interpolation never exceeds its nodes)
+    f_q = qf['f_q_grid'][i:, i:]
 
-    return float(np.max(f_q))
+    return float(np.nanmax(f_q))
 
 
-#> corrected ER [arcsec], q_area + q_area_max [arcsec^2] for the galaxies' axis ratios
-def q_correct(vals, q, q_min=None):
+#> corrected ER [arcsec], q_area + q_area_max [arcsec^2] for the galaxies' axis ratios + shear
+def q_correct(vals, q_n, q_h, q_min=None, g=0.0, tg=0.0):
 
     #> unpacking
     ER, q_area, q_area_max, r_area, t_area = vals.T
@@ -182,7 +235,8 @@ def q_correct(vals, q, q_min=None):
     #> corrections (nan rho = failed table point w/ nan ER --> stays nan, rejected by selection)
     ok        = np.isfinite(rho)
     f_ER, f_q = np.full_like(rho, np.nan), np.full_like(rho, np.nan)
-    if ok.any(): f_ER[ok], f_q[ok] = q_factors(q[ok], rho[ok])
+    g, tg     = np.broadcast_to(g, rho.shape), np.broadcast_to(tg, rho.shape)
+    if ok.any(): f_ER[ok], f_q[ok] = q_factors(q_n[ok], q_h[ok], rho[ok], g[ok], tg[ok])
     q_low     = load_qfactor()['q'][0] if q_min is None else q_min
 
     return ER*f_ER, q_area*f_q, q_area_max*q_factor_max(q_low)
@@ -334,8 +388,13 @@ def firstLook_selFunc_newt(df, **kwargs):
     vals = interp_galaxies(df, loc, **kwargs)
     ER, q_area, q_area_max = vals[:,0], vals[:,1], vals[:,2]
 
-    #> axis-ratio corrections (galaxies w/ a drawn axis ratio)
-    if 'axisrat' in df: ER, q_area, q_area_max = q_correct(vals, df['axisrat'].to_numpy(dtype=float), q_min)
+    #> axis-ratio + shear corrections (galaxies w/ a drawn axis ratio)
+    if 'axisrat' in df: 
+        q_n = df['axisrat'].to_numpy(dtype=float)
+        q_h = df['axisrat_h'].to_numpy(dtype=float) if 'axisrat_h' in df else q_n
+        g  = df['g'].to_numpy(dtype=float) if 'g' in df else 0.0
+        tg = df['tg'].to_numpy(dtype=float) - kwargs.get('theta_h', 0.0) if 'tg' in df else 0.0
+        ER, q_area, q_area_max = q_correct(vals, q_n, q_h, q_min, g, tg)
 
     #> quad probability + pixel scale
     p_quad  = quad_probability(q_area, q_area_max)

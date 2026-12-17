@@ -54,12 +54,12 @@ def paramRanges():
     'pix_arc': 25, # pix/arc conversion
     'nfw': [ # nfw
            {'name': 'p01',
-            'x0':            {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
-            'y0':            {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
+            'x0':            {'init':  0.0, 'min':-0.5, 'max':0.5, 'fit': True,  'dist': 'tnorm', 'std':  0.1, 'unit': 'kpc'},   # x center of profile 
+            'y0':            {'init':  0.0, 'min':-0.5, 'max':0.5, 'fit': True,  'dist': 'tnorm', 'std':  0.1, 'unit': 'kpc'},   # y center of profile
             'logmass':       {'init': 13.2, 'min':  10, 'max': 14, 'fit': False, 'dist': 'tnorm', 'std': None},   # log_10(M) [solMass]
             'concentration': {'init':    7, 'min':   2, 'max': 10, 'fit': False, 'dist': 'tnorm', 'std': None},   # concentration []
-            'axisrat':       {'init': 0.70, 'min': 0.5, 'max':0.95,'fit': False, 'dist': 'tnorm', 'std': None},   # axis ratio []
-            'theta':         {'init':  0.0, 'min': 0.0, 'max':90.0,'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
+            'axisrat':       {'init':'p02', 'min':0.40, 'max':0.99,'fit': False, 'dist': 'tnorm', 'std':  0.1},   # axis ratio []
+            'theta':         {'init':  0.0, 'min': 0.0, 'max':90.0,'fit': True,  'dist': 'tnorm', 'std': 18.0},   # position angle [deg]
             'add': True}],
     'hern': [ # hern
             {'name': 'p02',
@@ -67,7 +67,7 @@ def paramRanges():
              'y0':      {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},  # y center of profile
              'logmass': {'init': 11.3, 'min':   8, 'max': 12, 'fit': False, 'dist': 'tnorm', 'std': None},  # log_10(M) [solMass]
              'effrad':  {'init':    5, 'min': 0.5, 'max': 10, 'fit': False, 'dist': 'tnorm', 'std': None},  # R_E; effective radius [kpc]
-             'axisrat': {'init':'p01', 'min': 0.5, 'max':0.95,'fit': False, 'dist': 'tnorm', 'std': None},  # axis ratio []
+             'axisrat': {'init': 0.70, 'min':0.40, 'max':0.99,'fit': False, 'dist': 'tnorm', 'std': None},  # axis ratio []
              'theta':   {'init':  0.0, 'min':-180, 'max':180, 'fit': False, 'dist': 'tnorm', 'std': None},  # position angle [deg]
              'add': True}],
     'mult': [ # multipoles
@@ -75,9 +75,9 @@ def paramRanges():
              'host':  'p02',  # attached profile (uses x0, y0, and theta ref; None=no ref, x-axis=theta zero point)
              'x0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
              'y0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
-             'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
+             'norm':  {'init':0.005, 'min': 0.0, 'max':0.05, 'fit': True,  'dist': 'tlognorm','std': 0.6},   # normalization []
              'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False, 'dist': 'tnorm', 'std': None},   # slope []
-             'theta': {'init':  0.0, 'min': 0.0, 'max':  90, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
+             'theta': {'init':  0.0, 'min': -90, 'max':  90, 'fit': True,  'dist': 'uni',   'std': None},   # position angle [deg]
              'add': True},
             {'m': 3,  # m num
              'host':  'p02',  # attached profile (uses x0, y0, and theta ref; None=no ref, x-axis=theta zero point)
@@ -96,8 +96,8 @@ def paramRanges():
              'theta': {'init':  0.0, 'min': -180,'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
              'add': True}],
     'ex':   [ # ex shear
-            {'norm':  {'init': 1e-2, 'min': 0.0, 'max':0.03, 'fit': False, 'dist': 'tnorm', 'std': None},   # normalization []
-             'theta': {'init': 0.0,  'min': 0.0, 'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
+            {'norm':  {'init':10**-1.3,'min': 0.0, 'max': 0.1, 'fit': True,  'dist': 'tlognorm','std': 0.2},   # normalization []
+             'theta': {'init': 0.0,  'min': -90, 'max':  90, 'fit': True,  'dist': 'uni',   'std': None},   # position angle [deg]
              'add': True}],
     'subh': [ # pyHalo subhalos (see ...)
             {'sigma_sub':      {'init':  0.5, 'min':  0.0, 'max':  0.2, 'fit': False, 'dist': 'tnorm', 'std': None}, # amplitude of the SHMF at 10^8 solM [# of halos / kpc^2] (will triger automatic scaling from Gannon et al. 2025)
@@ -223,7 +223,7 @@ def toggleParams(paramDict, ranges=None):
 ================================== """
 
 #> returns prior dictionary (if drawing from priors)
-def getPriorDict(nfw=False, hern=False, red=False, **kwargs):
+def getPriorDict(nfw=False, hern=False, red=False, oh25=False, **kwargs):
     
     #> kwargs
     all_ = kwargs.get('all', None)
@@ -231,7 +231,8 @@ def getPriorDict(nfw=False, hern=False, red=False, **kwargs):
     #> default if drawing from priors
     priorDict = {'nfw' : nfw,  # halo mass function (hmf) + mass-concentration relation (cmr)
                  'hern': hern, # stellar-to-halo mass relation (shmr) + mass-size relation (msr)
-                 'red' : red}  # redshift distribution
+                 'red' : red,  # redshift distribution
+                 'oh25': oh25} # oh 2025 axis ratios (hern, nfw around it) + m=3, m=4 multipoles
     
     #> setting all
     if all_ is not None: priorDict = {key: all_ for key in priorDict}
@@ -470,8 +471,12 @@ def prior_inputs(ranges, varied_params, samples, priorDict, inds):
         if priorDict[loc['group']]: continue # drawn by the prior (not an input)
         inputs.append((loc['prof'], loc['param'], loc['sample']))
     
-    #> + nfw axis ratio (hern shares it) for the lookup's q corrections
-    if len(ranges['nfw']): inputs.append(('nfw', 'axisrat', 'axisrat'))
+    #> + nfw and hern axis ratios for the lookup's q corrections
+    if len(ranges['nfw']):  inputs.append(('nfw', 'axisrat', 'axisrat'))
+    if len(ranges['hern']): inputs.append(('hern', 'axisrat', 'axisrat_h'))
+    
+    #> + ex shear (strength, angle) for the lookup's shear corrections
+    if len(ranges.get('ex', [])): inputs += [('ex', 'norm', 'g'), ('ex', 'theta', 'tg')]
     
     #> galaxy values: sampled (if varied), otherwise the fixed value
     cols = {}
@@ -479,8 +484,13 @@ def prior_inputs(ranges, varied_params, samples, priorDict, inds):
         if len(ranges[prof]) == 0: 
             error.phrase(f'{prof} priors are off, but there is no {prof} profile to take {param} from')
         j = varied_index(varied_params, prof, param)
-        if j is not None: cols[col] = samples[j][inds]                                # varied --> sampled values
-        else:             cols[col] = np.full(len(inds), float(ranges[prof][0][param])) # fixed --> its value
+        v = ranges[prof][0][param]
+        if j is not None:            cols[col] = samples[j][inds]          # varied --> sampled values
+        elif not isinstance(v, str): cols[col] = np.full(len(inds), float(v)) # fixed --> its value
+    
+    #> linked axis ratios (i.e., nfw = 'p02') copy the other
+    for a, b in (('axisrat', 'axisrat_h'), ('axisrat_h', 'axisrat')):
+        if a not in cols and b in cols: cols[a] = cols[b]
     
     return pd.DataFrame(cols)
 
@@ -506,17 +516,17 @@ def sample_from_priors(numGals, ranges, varied_params, draws, **kwargs):
         j = varied_index(varied_params, loc['prof'], loc['param'])
         if j is not None: varied_inputs.append(j)
     
-    #> lower edge of the axis-ratio prior (the lookup's p_quad normalization)
-    j_q = varied_index(varied_params, 'nfw', 'axisrat')
-    if j_q is not None:      q_min = lb[j_q]                            # varied --> its lower bound
-    elif len(ranges['nfw']): q_min = float(ranges['nfw'][0]['axisrat']) # fixed --> its value
-    else:                    q_min = None                               # no nfw --> calibrated min
+    #> lower edge of the axis-ratio priors
+    j_q   = [varied_index(varied_params, prof, 'axisrat') for prof in ('nfw', 'hern')]
+    q_fix = [ranges[prof][0]['axisrat'] for prof in ('nfw', 'hern') if len(ranges[prof])]
+    q_low = [lb[j] for j in j_q if j is not None] + [v for v in q_fix if isinstance(v, (int, float))]
+    q_min = min(q_low) if q_low else None
     
     #> redraws the varied params of rejected galaxies --> their new lookup inputs
     def redraw(inds):
         samples[:, inds] = draw(len(inds))
         return prior_inputs(ranges, varied_params, samples, priorDict, inds)
-    if not varied_inputs and j_q is None: redraw = None # nothing to redraw
+    if not varied_inputs and j_q == [None, None]: redraw = None # nothing to redraw
     
     #> lookup inputs (values for priors that are off)
     df_in = prior_inputs(ranges, varied_params, samples, priorDict, np.arange(numGals))
@@ -552,6 +562,8 @@ def bprofiles(numGals, ranges=None, **kwargs):
     priorDict = kwargs.get('priorDict', getPriorDict())
     redshifts = kwargs.get('redshifts', None)
     mdef      = kwargs.get('mdef', 'vir') # halo mass definition ('vir' or '200c')
+    angles    = kwargs.get('oh25_angles', True) # oh 2025 multipole angles (False = paramRanges)
+    oh25      = priorDict.get('oh25', False)
     #> (seed, dist_all, norm_mu, norm_cov, norm_std, norm_std_perc, norm_lb, norm_ub (tnorm, norm, tlognorm, lognorm params), uni_lb, uni_ub --> make_sampler)
     
     #> halo mass definition, 'vir' or '200c'
@@ -565,12 +577,35 @@ def bprofiles(numGals, ranges=None, **kwargs):
             prof[loc['param']]['fit']  = False
             prof[loc['param']]['init'] = 0.0
     
+    #> oh 2025 axis ratios
+    q_nfw = ranges['nfw'][0]['axisrat'] if oh25 else None
+    if oh25:
+        for key in ('nfw', 'hern'): ranges[key][0]['axisrat'] |= {'fit': False, 'init': 0.0}
+    
+    #> ex shear drawn w/ the oh 2025 axis ratios (the selection depends on it)
+    ex      = ranges.get('ex', [])
+    shear   = {k: dict(ex[0][k]) for k in ('norm', 'theta')} if oh25 and len(ex) and ex[0]['add'] else None
+    theta_h = ranges['hern'][0]['theta']['init'] if len(ranges.get('hern', [])) else 0.0
+    if shear:
+        for k in ('norm', 'theta'): ex[0][k]['fit'] = False
+    
     #> same (zl, zs) for every galaxy (if not supplied & not drawn from priors)
     if (redshifts is None) and (not priorDict['red']):
         redshifts = np.tile([ranges['zl'], ranges['zs']], (numGals,1))
     
     
     #>>># GETTING RANGES #<<<#
+    
+    #> params in kpc (converted to arcsec per galaxy; default unit arcsec)
+    kpc = []
+    for key, profs in ranges.items():
+        if not isinstance(profs, list): continue
+        for j, d in enumerate([d for d in profs if d['add']]):
+            units = {p: v['unit'] for p, v in d.items() if isinstance(v, dict) and 'unit' in v}
+            if set(units.values()) - {'arcsec', 'kpc'}: error.phrase(f"{key} units {units} not understood. Please use 'arcsec' or 'kpc'")
+            kpc += [(key, j, p) for p, unit in units.items() if unit == 'kpc']
+            ux, uy = units.get('x0', 'arcsec'), units.get('y0', 'arcsec')
+            if ux != uy: error.highlight(f'{key} x0 is in {ux} but y0 is in {uy}')
     
     #> pruning non-varied params
     ranges, varied_params, depend_params, names = pruneParams(ranges)
@@ -602,9 +637,25 @@ def bprofiles(numGals, ranges=None, **kwargs):
                                                     draws, 
                                                     **(kwargs | {'priorDict': priorDict, 
                                                                  'redshifts': redshifts, 
-                                                                 'mdef': mdef}))
+                                                                 'mdef': mdef,
+                                                                 'oh25_nfw': q_nfw,
+                                                                 'shear': shear,
+                                                                 'theta_h': theta_h}))
     
     #>>># CREATING BPROFS #<<<#
+    
+    #> per-galaxy arrays (prior draws, cosmology)
+    zls     = np.array([r[0] for r in redshifts], dtype=float)
+    zss     = np.array([r[1] for r in redshifts], dtype=float)
+    prior_v = {} if df is None else {loc['sample']: df[loc['sample']].to_numpy() for loc in PRIOR_LOCS.values() if priorDict[loc['group']]}
+    ERs     = None if df is None else df['ER'].to_numpy()
+    rhocs   = cosmology.critDensity(zls, cosmo=cosmo)              # solMass/kpc^3
+    sigCs   = cosmology.sigmaCrit_fast(zls, zss, cosmo=cosmo)      # solMass/kpc^2
+    angDs   = cosmology.angDist_fast(0*zls, zls, cosmo=cosmo)*1e3  # kpc
+    deltas  = cosmology.densityContrast(zls, cosmo=cosmo) if mdef == 'vir' else np.full(numGals, 200.)
+    simple  = len(ranges.get('subh', [])) == 0
+    oh25_v  = {c: df[c].to_numpy() for c in ['axisrat', 'axisrat_h', 'a3', 'theta3', 'a4', 'theta4']} if oh25 else {}
+    shear_v = {c: df[c].to_numpy() for c in ['g', 'theta_g']} if shear else {}
     
     #> creating batch profiles!
     batch_profiles = [] # each element is a galaxy
@@ -624,33 +675,45 @@ def bprofiles(numGals, ranges=None, **kwargs):
         if df is not None:
             for loc in PRIOR_LOCS.values():                # iterating thru each prior
                 if not priorDict[loc['group']]: continue   # if not used, continue
-                for prof in ranges[loc['prof']]: prof[loc['param']] = df.loc[i][loc['sample']]
+                for prof in ranges[loc['prof']]: prof[loc['param']] = prior_v[loc['sample']][i]
+        
+        #> oh 2025 axis ratios + m=3, m=4 multipoles
+        if oh25:
+            ranges['nfw'][0]['axisrat'], ranges['hern'][0]['axisrat'] = oh25_v['axisrat'][i], oh25_v['axisrat_h'][i]
+            for prof in ranges.get('mult', []):
+                if prof['m'] in (3, 4):            prof['norm']  = oh25_v[f"a{prof['m']}"][i]
+                if prof['m'] in (3, 4) and angles: prof['theta'] = oh25_v[f"theta{prof['m']}"][i]
+        
+        #> ex shear drawn w/ the axis ratios
+        if shear: ranges['ex'][0]['norm'], ranges['ex'][0]['theta'] = shear_v['g'][i], shear_v['theta_g'][i]
         
         #> depend params (i.e., hern axisrat = 'p01' --> nfw axisrat)
         for param, dic, name in depend_params:
             dic[param] = names[name][param] # names[dependant_name][dependant_param]
         
         #> cosmological params
-        ranges['rhoc']    = cosmology.critDensity(ranges['zl'], cosmo=cosmo)              # solMass/kpc^3
-        ranges['sigCrit'] = cosmology.sigmaCrit(ranges['zl'], ranges['zs'], cosmo=cosmo)  # solMass/kpc^2
-        ranges['angDist'] = cosmology.angDist(0, ranges['zl'], cosmo=cosmo) * 1e3         # kpc
-        
-        #> density contrast from the halo mass definition
-        if mdef == 'vir': delta = cosmology.densityContrast(ranges['zl'], cosmo=cosmo)
-        else: delta = 200.
+        ranges['rhoc']    = rhocs[i]  # solMass/kpc^3
+        ranges['sigCrit'] = sigCs[i]  # solMass/kpc^2
+        ranges['angDist'] = angDs[i]  # kpc
+        delta             = deltas[i]
         
         #> calculated params
         for prof in ranges.get('nfw', []):  profiles.nfw_params(prof, ranges['rhoc'], delta)    # radius, rho0
         for prof in ranges.get('hern', []): profiles.hern_params(prof)                          # radius, norm
         
         #> galaxy's prior draws (lookup ER, ...; None if no priors)
-        if df is not None: df_i = df.loc[i]
+        if df is not None: df_i = {'ER': ERs[i]} if simple else df.loc[i]
         else:              df_i = None
         for prof in ranges.get('subh', []): profiles.subh_params(prof, df_i, ranges, mdef, cosmo) # cone diameter, host mass & concentration (200c)
         
         #> appending galaxy
-        gal   = deepcopy(ranges)
+        gal   = {k: ([dict(d) for d in v] if isinstance(v, list) else v) for k, v in ranges.items()} if simple else deepcopy(ranges)
         names = profile_names(gal)
+        
+        #> params in kpc
+        for key, j, p in kpc: gal[key][j][p] *= u.arc_rad/ranges['angDist'] # kpc --> arcsec
+        
+        #> multipoles
         for prof in gal.get('mult', []):
             host = prof.get('host', None)
             if host is not None and host not in names: error.phrase(f'multipole host {host} is not added')

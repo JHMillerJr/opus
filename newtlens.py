@@ -17,6 +17,67 @@ import modules.error as error
 from modules.units import u; u=u()
 
 
+
+""" #> COMPILED KERNELS (NUMBA) ======
+================================== """
+
+#> numba (optional)
+try:
+    from numba import njit
+    NUMBA = True
+except ImportError:
+    NUMBA = False
+
+
+#> tangential eigenvalue of the grid from the deflections (central differences, one-sided at the edges)
+def lamt_grid(ax, ay, h):
+    if not NUMBA:
+        axy_, axx_ = np.gradient(ax, h, h)
+        ayy_, ayx_ = np.gradient(ay, h, h)
+        return 1 - 0.5*(axx_ + ayy_) - np.hypot(0.5*(axx_ - ayy_), 0.5*(axy_ + ayx_))
+    return _lamt_nb(ax, ay, h)
+
+
+if NUMBA:
+    @njit(cache=True, fastmath=True)
+    def _d(f, i, j, axis, h):
+        n = f.shape[axis]
+        k = i if axis == 0 else j
+        if k == 0:     return ((f[1, j] - f[0, j]) if axis == 0 else (f[i, 1] - f[i, 0])) / h
+        if k == n - 1: return ((f[n-1, j] - f[n-2, j]) if axis == 0 else (f[i, n-1] - f[i, n-2])) / h
+        return ((f[k+1, j] - f[k-1, j]) if axis == 0 else (f[i, k+1] - f[i, k-1])) / (2*h)
+
+    @njit(cache=True, fastmath=True)
+    def _lamt_nb(ax, ay, h):
+        ny, nx = ax.shape
+        lamt = np.empty((ny, nx))
+        for i in range(ny):
+            for j in range(nx):
+                axx, axy = _d(ax, i, j, 1, h), _d(ax, i, j, 0, h)
+                ayx, ayy = _d(ay, i, j, 1, h), _d(ay, i, j, 0, h)
+                lamt[i, j] = 1 - 0.5*(axx + ayy) - np.hypot(0.5*(axx - ayy), 0.5*(axy + ayx))
+        return lamt
+
+    @njit(cache=True)
+    def _seed_cells_nb(bx_g, by_g, sx, sy):
+        ny, nx = bx_g.shape
+        sidx = np.empty(64, np.int64); cell = np.empty(64, np.int64); n = 0
+        x0, x1, y0, y1 = sx.min(), sx.max(), sy.min(), sy.max()
+        for s in range(sx.size):
+            for iy in range(ny - 1):
+                for ix in range(nx - 1):
+                    a, b, c, d = bx_g[iy, ix], bx_g[iy+1, ix], bx_g[iy, ix+1], bx_g[iy+1, ix+1]
+                    bmin, bmax = min(a, b, c, d), max(a, b, c, d)
+                    if bmax < x0 or bmin > x1 or bmax < sx[s] or bmin > sx[s]: continue
+                    a, b, c, d = by_g[iy, ix], by_g[iy+1, ix], by_g[iy, ix+1], by_g[iy+1, ix+1]
+                    bmin, bmax = min(a, b, c, d), max(a, b, c, d)
+                    if bmax < y0 or bmin > y1 or bmax < sy[s] or bmin > sy[s]: continue
+                    if n == sidx.size:
+                        sidx = np.concatenate((sidx, np.empty(n, np.int64))); cell = np.concatenate((cell, np.empty(n, np.int64)))
+                    sidx[n] = s; cell[n] = iy*(nx - 1) + ix; n += 1
+        return sidx[:n], cell[:n]
+
+
 """ #> SOURCES =======================
 ================================== """
 
@@ -69,6 +130,7 @@ def find_images(xg, yg, bx_g, by_g, srcs, bprof, **kwargs):
     tol_res   = kwargs.get('tol_res', 1e-7)    # accepted lens-eq residual [arcsec]
     tol_merge = kwargs.get('tol_merge', 1e-5)  # duplicate roots closer than this are merged [arcsec]
     jmax      = kwargs.get('jmax', 5)          # expected max images per source (min array width)
+    lens      = kwargs.get('lens', None)       # compiled galaxy
 
     #> declarations
     nsrcs   = len(srcs)                        # number of sources (S)
@@ -85,43 +147,46 @@ def find_images(xg, yg, bx_g, by_g, srcs, bprof, **kwargs):
     #  3. prune beta cells that do not overlap with the source box (i.e., do not contain a source)
     #  4. seed lens-plane cells that contain a source
 
+    #> seeds: (source, cell) pairs whose beta box holds the source (compiled)
+    if NUMBA and nsrcs <= 64:
+        sidx, cells = _seed_cells_nb(np.ascontiguousarray(bx_g), np.ascontiguousarray(by_g), np.ascontiguousarray(srcs[:,0]), np.ascontiguousarray(srcs[:,1]))
+        iy, ix = np.divmod(cells, Nx-1)
+    
     #> creates source-plane box of every grid cell
     def cell_minmax(b):
         c = np.stack([ b[:-1,:-1], b[1:,:-1], b[:-1,1:], b[1:,1:] ], axis=0) #> four corners of each cell
         return c.min(axis=0).ravel(), c.max(axis=0).ravel() #> min and max of each grid cell
-    bxmin, bxmax = cell_minmax(bx_g)
-    bymin, bymax = cell_minmax(by_g)
+    if not (NUMBA and nsrcs <= 64):
+        bxmin, bxmax = cell_minmax(bx_g)
+        bymin, bymax = cell_minmax(by_g)
 
-    #> box containing ALL sources in the source plane
-    (sx0, sy0) = srcs.min(axis=0)
-    (sx1, sy1) = srcs.max(axis=0)
+        #> box containing ALL sources in the source plane
+        (sx0, sy0) = srcs.min(axis=0)
+        (sx1, sy1) = srcs.max(axis=0)
 
-    #> only keep beta cells that overlap with the source box
-    #> must pass all four requirements
-    cand = np.flatnonzero((bxmax >= sx0) & 
-                          (bxmin <= sx1) & 
-                          (bymax >= sy0) & 
-                          (bymin <= sy1))
-    bxmin, bxmax = bxmin[cand], bxmax[cand]
-    bymin, bymax = bymin[cand], bymax[cand]
+        #> only keep beta cells that overlap with the source box
+        #> must pass all four requirements
+        cand = np.flatnonzero((bxmax >= sx0) & 
+                              (bxmin <= sx1) & 
+                              (bymax >= sy0) & 
+                              (bymin <= sy1))
+        bxmin, bxmax = bxmin[cand], bxmax[cand]
+        bymin, bymax = bymin[cand], bymax[cand]
 
-    #> source reformat, shape=(S,1)
-    xs_ = srcs[:,0,None]
-    ys_ = srcs[:,1,None]
+        #> source reformat, shape=(S,1)
+        xs_ = srcs[:,0,None]
+        ys_ = srcs[:,1,None]
 
-    #> flag if a source falls within a beta box
-    #> each row is a source
-    flag = ((bxmin <= xs_) & 
-            (xs_ <= bxmax) & 
-            (bymin <= ys_) & 
-            (ys_ <= bymax))
+        #> flag if a source falls within a beta box
+        #> each row is a source
+        flag = ((bxmin <= xs_) & 
+                (xs_ <= bxmax) & 
+                (bymin <= ys_) & 
+                (ys_ <= bymax))
 
-    #> one seed per flagged (source, beta cell) pair
-    #> k       = beta cell index in candidate
-    #> cand[k] = beta cell index in bx_g grid
-    #> iy, ix  = beta cell row and column in by_g, bx_g
-    sidx, k = np.nonzero(flag)          # source index, candidate index (per seed)
-    iy, ix  = np.divmod(cand[k], Nx-1)  # cell row, column
+        #> one seed per flagged (source, beta cell) pair
+        sidx, k = np.nonzero(flag)          # source index, candidate index (per seed)
+        iy, ix  = np.divmod(cand[k], Nx-1)  # cell row, column
 
     #> seeds start at cell centers, each paired w/ its source position
     x = x0g + (ix + 0.5)*arc_pix               # arcsec
@@ -191,6 +256,9 @@ def find_images(xg, yg, bx_g, by_g, srcs, bprof, **kwargs):
         #> updating seeds, theta <-- theta - lam*s
         x -= lam*sx                            # arcsec
         y -= lam*sy                            # arcsec
+        
+        #> converged seeds
+        if np.max(lam*np.hypot(sx, sy), initial=0) < 1e-6*arc_pix: break
 
     #> merging seeds that landed on the same root (within a quarter pixel)
     sidx, x, y = merge(sidx, x, y, 0.25*arc_pix)
@@ -208,7 +276,7 @@ def find_images(xg, yg, bx_g, by_g, srcs, bprof, **kwargs):
     #  5. iterate until converged, stalled, or no decrease found
 
     #> deflections + jacobian at each seed position (x,y)
-    ax, ay, axx, axy, ayx, ayy = profiles.alpha_jac_points(x, y, bprof)
+    ax, ay, axx, axy, ayx, ayy = profiles.alpha_jac_points(x, y, bprof, lens)
 
     #> initializing residuals (f_x = theta_x - alpha_x - beta_x)
     rx = x - ax - bx 
@@ -251,7 +319,7 @@ def find_images(xg, yg, bx_g, by_g, srcs, bprof, **kwargs):
             yt = y[k] - lam[todo]*sy[todo]                   # arcsec
 
             #> trial residuals
-            o = profiles.alpha_jac_points(xt, yt, bprof)     # (ax, ay, axx, axy, ayx, ayy)
+            o = profiles.alpha_jac_points(xt, yt, bprof, lens) # (ax, ay, axx, axy, ayx, ayy)
             rxt = xt - o[0] - bx[k]                          # arcsec
             ryt = yt - o[1] - by[k]                          # arcsec
             rnt = np.hypot(rxt, ryt) 
@@ -354,7 +422,7 @@ def merge(sidx, x, y, tol, *extra):
 ================================== """
 
 #> returns tangential critical curve points
-def caustic_points(xg, yg, bprof, lamt):
+def caustic_points(xg, yg, bprof, lamt, lens=None):
     
     #> imports
     from skimage import measure
@@ -374,7 +442,7 @@ def caustic_points(xg, yg, bprof, lamt):
     ty = yg[0,0] + (cc[:,0] * arc_pix)
     
     #> deflection angles at tcc
-    ax, ay = profiles.alpha_points(tx, ty, bprof)
+    ax, ay = profiles.alpha_points(tx, ty, bprof, lens)
     
     #> back-projecting
     return np.column_stack((tx - ax, ty - ay)) # arcsec
