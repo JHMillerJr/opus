@@ -54,12 +54,12 @@ def paramRanges():
     'pix_arc': 25, # pix/arc conversion
     'nfw': [ # nfw
            {'name': 'p01',
-            'x0':            {'init':  0.0, 'min':-0.5, 'max':0.5, 'fit': True,  'dist': 'tnorm', 'std':  0.1, 'unit': 'kpc'},   # x center of profile 
-            'y0':            {'init':  0.0, 'min':-0.5, 'max':0.5, 'fit': True,  'dist': 'tnorm', 'std':  0.1, 'unit': 'kpc'},   # y center of profile
+            'x0':            {'init':  0.0, 'min':-0.5, 'max':0.5, 'fit': False, 'dist': 'tnorm', 'std':  0.1, 'unit': 'kpc'},   # x center of profile 
+            'y0':            {'init':  0.0, 'min':-0.5, 'max':0.5, 'fit': False, 'dist': 'tnorm', 'std':  0.1, 'unit': 'kpc'},   # y center of profile
             'logmass':       {'init': 13.2, 'min':  10, 'max': 14, 'fit': False, 'dist': 'tnorm', 'std': None},   # log_10(M) [solMass]
             'concentration': {'init':    7, 'min':   2, 'max': 10, 'fit': False, 'dist': 'tnorm', 'std': None},   # concentration []
-            'axisrat':       {'init':'p02', 'min':0.40, 'max':0.99,'fit': False, 'dist': 'tnorm', 'std':  0.1},   # axis ratio []
-            'theta':         {'init':  0.0, 'min': 0.0, 'max':90.0,'fit': True,  'dist': 'tnorm', 'std': 18.0},   # position angle [deg]
+            'axisrat':       {'init': 0.70, 'min':0.40, 'max':0.99,'fit': False, 'dist': 'tnorm', 'std':  0.1},   # axis ratio []
+            'theta':         {'init':  0.0, 'min': 0.0, 'max':90.0,'fit': False, 'dist': 'tnorm', 'std': 18.0},   # position angle [deg]
             'add': True}],
     'hern': [ # hern
             {'name': 'p02',
@@ -67,7 +67,7 @@ def paramRanges():
              'y0':      {'init':  0.0, 'min':-0.1, 'max':0.1, 'fit': False, 'dist': 'tnorm', 'std': None},  # y center of profile
              'logmass': {'init': 11.3, 'min':   8, 'max': 12, 'fit': False, 'dist': 'tnorm', 'std': None},  # log_10(M) [solMass]
              'effrad':  {'init':    5, 'min': 0.5, 'max': 10, 'fit': False, 'dist': 'tnorm', 'std': None},  # R_E; effective radius [kpc]
-             'axisrat': {'init': 0.70, 'min':0.40, 'max':0.99,'fit': False, 'dist': 'tnorm', 'std': None},  # axis ratio []
+             'axisrat': {'init':'p01', 'min':0.40, 'max':0.99,'fit': False, 'dist': 'tnorm', 'std': None},  # axis ratio []
              'theta':   {'init':  0.0, 'min':-180, 'max':180, 'fit': False, 'dist': 'tnorm', 'std': None},  # position angle [deg]
              'add': True}],
     'mult': [ # multipoles
@@ -75,9 +75,9 @@ def paramRanges():
              'host':  'p02',  # attached profile (uses x0, y0, and theta ref; None=no ref, x-axis=theta zero point)
              'x0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # x center of profile 
              'y0':    {'init':  0.0, 'min':-0.1, 'max': 0.1, 'fit': False, 'dist': 'tnorm', 'std': None},   # y center of profile
-             'norm':  {'init':0.005, 'min': 0.0, 'max':0.05, 'fit': True,  'dist': 'tlognorm','std': 0.6},   # normalization []
+             'norm':  {'init': 5e-3, 'min': 0.0, 'max':0.05, 'fit': False, 'dist': 'tlognorm','std': 0.6},   # normalization []
              'slope': {'init':  2.0, 'min': 2.0, 'max': 2.0, 'fit': False, 'dist': 'tnorm', 'std': None},   # slope []
-             'theta': {'init':  0.0, 'min': -90, 'max':  90, 'fit': True,  'dist': 'uni',   'std': None},   # position angle [deg]
+             'theta': {'init':  0.0, 'min': -90, 'max':  90, 'fit': False, 'dist': 'uni',   'std': None},   # position angle [deg]
              'add': True},
             {'m': 3,  # m num
              'host':  'p02',  # attached profile (uses x0, y0, and theta ref; None=no ref, x-axis=theta zero point)
@@ -96,8 +96,8 @@ def paramRanges():
              'theta': {'init':  0.0, 'min': -180,'max': 180, 'fit': False, 'dist': 'tnorm', 'std': None},   # position angle [deg]
              'add': True}],
     'ex':   [ # ex shear
-            {'norm':  {'init':10**-1.3,'min': 0.0, 'max': 0.1, 'fit': True,  'dist': 'tlognorm','std': 0.2},   # normalization []
-             'theta': {'init': 0.0,  'min': -90, 'max':  90, 'fit': True,  'dist': 'uni',   'std': None},   # position angle [deg]
+            {'norm':  {'init': 1e-2, 'min': 0.0, 'max': 0.1, 'fit': False, 'dist': 'tlognorm','std': 0.2},   # normalization []
+             'theta': {'init': 0.0,  'min': -90, 'max':  90, 'fit': False, 'dist': 'uni',   'std': None},   # position angle [deg]
              'add': True}],
     'subh': [ # pyHalo subhalos (see ...)
             {'sigma_sub':      {'init':  0.5, 'min':  0.0, 'max':  0.2, 'fit': False, 'dist': 'tnorm', 'std': None}, # amplitude of the SHMF at 10^8 solM [# of halos / kpc^2] (will triger automatic scaling from Gannon et al. 2025)

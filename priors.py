@@ -1155,7 +1155,7 @@ def mass_c_rel(halom, zls, **kwargs):
     #> kwargs
     cosmo      = kwargs.get('cosmo', u.cosmo)        # cosmology
     mdef       = kwargs.get('mdef', 'vir')           # halo mass definition ('vir' or '200c')
-    scatter    = kwargs.get('c_scatter_dex', 0.13)   # lognormal scatter of the concentration [dex]
+    scatter    = kwargs.get('c_scatter_dex', 0.15)   # lognormal scatter of the concentration [dex]
     c_nsig     = kwargs.get('c_nsig', None)          # sigma offsets of the concentration (None = drawn)
     
     #> for virial mass
@@ -1180,7 +1180,7 @@ def mass_c_rel(halom, zls, **kwargs):
 
 #> lognormal scatter of the concentration: log10 c = log10 c_mean + nsig * scatter_dex
 #> (scatter_dex = 0 returns c_mean, no random draws)
-def c_scatter(c_mean, scatter_dex=0.13, nsig=None):
+def c_scatter(c_mean, scatter_dex=0.15, nsig=None):
     
     #> no scatter (median relation)
     if scatter_dex == 0: return c_mean
@@ -1194,8 +1194,8 @@ def c_scatter(c_mean, scatter_dex=0.13, nsig=None):
 #> mass-concentration_vir relation
 #> taken from Table 3 of 2014 Dutton & Maccio, plus eq 12 & 13
 #> w/ Planck cosmology
-#> scatter_dex: lognormal scatter [dex] (0.13 from Dutton & Maccio 2014), nsig: sigma offsets (None = drawn)
-def mass_c_vir_rel(M_virs, zls, cosmo=u.cosmo, scatter_dex=0.13, nsig=None):
+#> scatter_dex: lognormal scatter [dex] (0.15, all halos: Maccio 2007, Diemer & Kravtsov 2015), nsig: sigma offsets (None = drawn)
+def mass_c_vir_rel(M_virs, zls, cosmo=u.cosmo, scatter_dex=0.15, nsig=None):
     
     #> declarations
     h = cosmo['h0'] / 100      # reduced hubble param
@@ -1222,8 +1222,8 @@ def mass_c_vir_rel(M_virs, zls, cosmo=u.cosmo, scatter_dex=0.13, nsig=None):
 #> mass-concentration_200 relation
 #> taken from Table 3 of 2014 Dutton & Maccio, plus eq 10 & 11
 #> w/ Planck cosmology
-#> scatter_dex: lognormal scatter [dex] (0.13 from Dutton & Maccio 2014), nsig: sigma offsets (None = drawn)
-def mass_c_200_rel(M_200, zl, cosmo=u.cosmo, scatter_dex=0.13, nsig=None):
+#> scatter_dex: lognormal scatter [dex] (0.15, all halos: Maccio 2007, Diemer & Kravtsov 2015), nsig: sigma offsets (None = drawn)
+def mass_c_200_rel(M_200, zl, cosmo=u.cosmo, scatter_dex=0.15, nsig=None):
     
     #> declarations
     h = cosmo['h0'] / 100    # reduced hubble param

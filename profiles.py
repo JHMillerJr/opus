@@ -1403,6 +1403,68 @@ def lpot_points(x, y, bprof):
 
 
 
+""" #> BATCHED GALAXIES ==============
+================================== """
+
+#> profiles of K galaxies repeated over their P points (bprofs: a bprof w/ (K,) arrays)
+def batch_points(bprofs, P):
+    
+    #> declarations
+    out = dict(bprofs)
+    
+    #> repeating each galaxy's params
+    for key in ['nfw', 'hern', 'mult', 'ex']:
+        out[key] = []
+        for prof in bprofs.get(key, []):
+            new = dict(prof)
+            for k, v in prof.items():
+                if np.ndim(v) == 1: new[k] = np.repeat(v, P)
+            out[key].append(new)
+    
+    return out
+
+
+#> sum of a profile function over K galaxies at their own points x, y (K, P)
+def batch_sum(x, y, bprofs, cse_f, mult_f, ex_f):
+    
+    #> declarations
+    K, P = x.shape
+    bp   = batch_points(bprofs, P)
+    xf   = x.ravel()
+    yf   = y.ravel()
+    out  = 0
+    
+    #> nfw + hernquist
+    for key, coeffs, norm_key in [('nfw', NFW_COEFFS, 'rho0'), ('hern', HERN_COEFFS, 'norm')]:
+        for prof in bp[key]:
+            out = out + np.array(np.broadcast_arrays(*cse_f(xf, yf, prof, coeffs, norm_key, bp['angDist'], bp['sigCrit'])))
+    
+    #> multipoles
+    for prof in bp['mult']:
+        out = out + np.array(np.broadcast_arrays(*mult_f(xf, yf, prof)))
+    
+    #> ex
+    for prof in bp['ex']:
+        out = out + np.array(np.broadcast_arrays(*ex_f(xf, yf, prof)))
+    
+    return out.reshape(-1, K, P)
+
+
+#> deflection angles of K galaxies [arcsec]
+def alpha_batch(x, y, bprofs):
+    return tuple(batch_sum(x, y, bprofs, cse_alpha, mult_alpha, shear_alpha))
+
+
+#> deflection angles + jacobians of K galaxies [arcsec, .]
+def alpha_jac_batch(x, y, bprofs):
+    return tuple(batch_sum(x, y, bprofs, cse_alpha_jac, mult_alpha_jac, shear_alpha_jac))
+
+
+#> lensing potentials of K galaxies [rad^2]
+def lpot_batch(x, y, bprofs):
+    return batch_sum(x, y, bprofs, lambda *a: (cse_lpot(*a),), lambda *a: (mult_lpot(*a),), lambda *a: (shear_lpot(*a),))[0]
+
+
 """ #> MAIN ==========================
 ================================== """
 

@@ -680,70 +680,83 @@ def ray_lams(x, y, bprof, lens=None):
 def ray_caustics(bprof, **kwargs):
     
     #> kwargs
-    n     = kwargs.get('n', 128)          # number of rays
-    m     = kwargs.get('m', 48)           # coarse radii per ray
+    nRay  = kwargs.get('n', 128)          # number of rays
+    nPts  = kwargs.get('m', 200)          # coarse radii per ray
     iters = kwargs.get('iters', 8)        # regula falsi iterations
-    rmin  = kwargs.get('rmin', 1e-3)      # innermost radius [arcsec]
+    rmin  = kwargs.get('rmin', 1e-6)      # innermost radius [arcsec]
     rmax  = kwargs.get('rmax', 15.0)      # outermost radius [arcsec]
     
+    #> compiled lens
+    tnfw = bprof.get('tnfw', False)
+    ms   = bprof.get('ms', False)
+    lens = None
+    if not tnfw and not ms: lens = profiles.compile_lens(bprof)
+    
     #> declarations
-    lens = profiles.compile_lens(bprof) if not bprof.get('tnfw') and not bprof.get('ms') else None
-    phi  = 2*np.pi*np.arange(n)/n                                 # rad
-    rs   = np.geomspace(rmin, rmax, m)                            # arcsec
+    phi  = 2 * np.pi * np.arange(nRay) / nRay                    # rad
+    rs   = 10**np.linspace(np.log10(rmin), np.log10(rmax), nPts) # arcsec
     
     #> ray directions, tangential then radial
-    c = np.r_[np.cos(phi), np.cos(phi)]
-    s = np.r_[np.sin(phi), np.sin(phi)]
+    c = np.tile(np.cos(phi), 2)
+    s = np.tile(np.sin(phi), 2)
     
     #> coarse scan along each ray
-    lt, lr = ray_lams(rs*c[:n,None], rs*s[:n,None], bprof, lens)
-    L      = np.vstack((lt, lr))
+    lt, lr = ray_lams(rs*c[:nRay,None], rs*s[:nRay,None], bprof, lens)
+    lams   = np.vstack((lt, lr))
     
     #> sign changes of the tangential eigenvalue on each ray
-    flips = (np.diff(np.sign(lt), axis=1) != 0).sum(axis=1)
+    flips = np.diff(lt < 0, axis=1).sum(axis=1)
     
     #> outermost - to + crossing on each ray
-    up     = (L[:,:-1] < 0) & (L[:,1:] >= 0)
-    found  = up.any(axis=1)
-    i      = np.arange(2*n)
-    j      = m - 2 - np.argmax(up[:,::-1], axis=1)
-    a, b   = rs[j], rs[j+1]                                       # arcsec
-    fa, fb = L[i,j], L[i,j+1]
+    #  a = inner, b = outer
+    up     = (lams[:,:-1] < 0) & (lams[:,1:] >= 0)  # finding flip in sign for each ray
+    found  = up.any(axis=1)                         # where the sign flips
+    i      = np.arange(2*nRay)                      # row indx
+    j      = np.where(up, np.arange(nPts - 1), -1).max(axis=1) # setting flip indx
+    j      = np.where(found, j, nPts - 2)           # fixing bad
+    a, b   = rs[j], rs[j+1]                         # inner & outer radii [arcsec]
+    fa, fb = lams[i,j], lams[i,j+1]                 # lambs at a & b
     
-    #> no tangential curve on a ray --> not a strong lens
+    #> no tangential curve on a ray --> not a quad
     out = {'tcrit': None,
            'tcaus': None,
            'rcrit': None,
            'rcaus': None,
            'multi': bool(flips.max() > 1)}
-    if not found[:n].all(): return out
+    if not found[:nRay].all(): return out
     
-    #> illinois regula falsi, both curves per lens call
-    side = np.zeros(2*n)
+    #> illinois regula falsi, locating zeroes, i.e., caustics
+    #  https://en.wikipedia.org/wiki/Regula_falsi#The_Illinois_algorithm
+    side = np.zeros(2*nRay)
     for _ in range(iters):
-        r      = a - fa*(b - a)/(fb - fa)                         # arcsec
+        
+        #> re-eval at linear 'x'-intercept
+        r      = a - fa*(b - a)/(fb - fa)
         lt, lr = ray_lams(r*c, r*s, bprof, lens)
-        fr     = np.r_[lt[:n], lr[n:]]
-        lo     = fr < 0
-        a, fa  = np.where(lo, r, a), np.where(lo, fr, fa)
-        b, fb  = np.where(lo, b, r), np.where(lo, fb, fr)
-        fb     = np.where(lo & (side < 0), 0.5*fb, fb)
+        
+        #> finding sign 'x'-intercept is
+        fr     = np.concatenate((lt[:nRay], lr[nRay:]))
+        lo     = fr < 0                                    # on inner side
+        a, fa  = np.where(lo, r, a), np.where(lo, fr, fa)  # if inner, replace a
+        b, fb  = np.where(lo, b, r), np.where(lo, fb, fr)  # if outer, replace b
+        fb     = np.where( lo & (side < 0), 0.5*fb, fb)    # if same side twice, half other
         fa     = np.where(~lo & (side > 0), 0.5*fa, fa)
-        side   = np.where(lo, -1, 1)
+        side   = np.where(lo, -1, 1)                       # recording side
     
-    #> critical curves --> caustics, beta = theta - alpha
-    r      = a - fa*(b - a)/(fb - fa)                             # arcsec
-    x, y   = r*c, r*s                                             # arcsec
-    ax, ay = profiles.alpha_points(x, y, bprof, lens)             # arcsec
-    crit   = np.column_stack((x, y))                              # arcsec
-    caus   = np.column_stack((x - ax, y - ay))                    # arcsec
+    #> critical curves are 'found'
+    #  backprojecting and getting caustics
+    r      = a - fa*(b - a)/(fb - fa)
+    x, y   = r*c, r*s
+    ax, ay = profiles.alpha_points(x, y, bprof, lens)
+    crit   = np.column_stack((x, y))
+    caus   = np.column_stack((x - ax, y - ay))
     
     #> tangential curve, radial curve if found on every ray
-    rad = found[n:].all()
-    return out | {'tcrit': crit[:n],
-                  'tcaus': caus[:n],
-                  'rcrit': crit[n:] if rad else None,
-                  'rcaus': caus[n:] if rad else None}
+    rad = found[nRay:].all()
+    return out | {'tcrit': crit[:nRay],
+                  'tcaus': caus[:nRay],
+                  'rcrit': crit[nRay:] if rad else None,
+                  'rcaus': caus[nRay:] if rad else None}
 
 
 """ #> FERMAT =========================

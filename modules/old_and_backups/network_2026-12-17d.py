@@ -1,0 +1,166 @@
+#> name: network.py
+#> author: John Miller Jr
+#> descrp: andata, a neural network for the einstein radius and quad area of a galaxy
+#>         its inputs from the galaxy dicts, the network (pytorch, for training), and its numpy evaluation
+
+""" #> IMPORTS =======================
+================================== """
+
+#> standard imports
+import os
+import sys
+import numpy as np
+from functools import lru_cache
+
+#> adding dir to sys paths
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+#> opus
+from modules.units import u; u = u()
+
+
+""" #> DECLARATIONS ==================
+================================== """
+
+#> network inputs
+FEATURES = ['log10_n_nfw',  # log10 nfw norm
+            'log10_r_nfw',  # log10 nfw radius [arcsec]
+            'log10_n_hern', # log10 hernquist norm
+            'log10_r_hern', # log10 hernquist radius [arcsec]
+            'q_nfw',        # nfw axis ratio
+            'q_hern',       # hernquist axis ratio
+            'c_nfw',        # nfw angle from the light
+            's_nfw',
+            'c_ex',         # shear in the light frame
+            's_ex',
+            'dx_nfw',       # nfw offset from the light, light frame [arcsec]
+            'dy_nfw',
+            'c_m1',         # multipoles in the light frame
+            's_m1',
+            'c_m3',
+            's_m3',
+            'c_m4',
+            's_m4']
+
+#> declarations
+EPS = 1e-4                                # floor of A_q/ER^2
+loc = './modules/andata/andata.npz'       # trained weights
+
+
+""" #> INPUTS ========================
+================================== """
+
+#> network inputs of each galaxy (params.bprofiles)
+def features(bprofs):
+    
+    #> declarations
+    X = np.zeros((len(bprofs), len(FEATURES)))
+    
+    #> each galaxy
+    for i, b in enumerate(bprofs):
+        
+        #> profiles
+        nfw  = b['nfw'][0]
+        hern = b['hern'][0]
+        ex   = (b.get('ex') or [{'norm': 0.0, 'theta': 0.0}])[0]
+        mult = {p['m']: p for p in b.get('mult', [])}
+        mp   = lambda m: mult.get(m, {'norm': 0.0, 'theta': 0.0})
+        
+        #> declarations
+        k   = u.arc_rad / b['angDist']                                  # kpc --> arcsec
+        ang = lambda p, m: np.radians(m*(p['theta'] - hern['theta']))   # deg --> rad
+        
+        #> nfw offset in the light frame
+        th = np.radians(hern['theta'])      # deg --> rad
+        dx = nfw['x0'] - hern['x0']         # arcsec
+        dy = nfw['y0'] - hern['y0']         # arcsec
+        
+        #> inputs
+        X[i] = [np.log10(nfw['radius']*nfw['rho0']/b['sigCrit']),    # log10_n_nfw  | 
+                np.log10(nfw['radius']*k),                           # log10_r_nfw  | 
+                np.log10(hern['radius']*hern['norm']/b['sigCrit']),  # log10_n_hern | 
+                np.log10(hern['radius']*k),                          # log10_r_hern | 
+                nfw['axisrat'],                                      # q_nfw        | 
+                hern['axisrat'],                                     # q_hern
+                np.cos(ang(nfw, 2)),                                 # c_nfw
+                np.sin(ang(nfw, 2)),                                 # s_nfw
+                ex['norm']*np.cos(ang(ex, 2)),                       # c_ex
+                ex['norm']*np.sin(ang(ex, 2)),                       # s_ex
+                dx*np.cos(th) + dy*np.sin(th),                       # dx_nfw
+                dy*np.cos(th) - dx*np.sin(th),                       # dy_nfw
+                mp(1)['norm']*np.cos(ang(mp(1), 1)),                 # c_m1
+                mp(1)['norm']*np.sin(ang(mp(1), 1)),                 # s_m1
+                mp(3)['norm']*np.cos(ang(mp(3), 3)),                 # c_m3
+                mp(3)['norm']*np.sin(ang(mp(3), 3)),                 # s_m3
+                mp(4)['norm']*np.cos(ang(mp(4), 4)),                 # c_m4
+                mp(4)['norm']*np.sin(ang(mp(4), 4))]                 # s_m4
+    
+    return X
+
+
+""" #> NETWORK =======================
+================================== """
+
+#> pytorch network: relu hidden layers --> (log10 ER, log10(A_q/ER^2 + EPS))
+def build(n_in=len(FEATURES), hidden=(128, 128, 128)):
+    
+    #> imports (training only)
+    import torch.nn as nn
+    
+    #> layers
+    sizes  = [n_in, *hidden]
+    layers = []
+    for a, b in zip(sizes[:-1], sizes[1:]):
+        layers += [nn.Linear(a, b), nn.ReLU()]
+    
+    return nn.Sequential(*layers, nn.Linear(sizes[-1], 2))
+
+
+#> trained network + scalings --> numpy weights file
+def save(model, scale, loc=loc):
+    
+    #> weights of each linear layer
+    w = dict(scale)
+    for i, l in enumerate([l for l in model if hasattr(l, 'weight')]):
+        w[f'W{i}'] = l.weight.detach().cpu().numpy().T
+        w[f'b{i}'] = l.bias.detach().cpu().numpy()
+    
+    #> saving
+    np.savez(loc, **w)
+    load.cache_clear()
+    
+    return loc
+
+
+""" #> EVALUATION ====================
+================================== """
+
+#> trained weights
+@lru_cache(maxsize=None)
+def load(loc=loc):
+    with np.load(loc) as f: return dict(f)
+
+
+#> einstein radius [arcsec] + quad area [arcsec^2] from the network inputs
+def predict(X, loc=loc):
+    
+    #> weights
+    w = load(loc)
+    n = len([k for k in w if k.startswith('W')])
+    
+    #> hidden layers
+    h = (X - w['xm'])/w['xs']
+    for i in range(n - 1):
+        h = np.maximum(h @ w[f'W{i}'] + w[f'b{i}'], 0)
+    
+    #> outputs
+    y  = (h @ w[f'W{n-1}'] + w[f'b{n-1}'])*w['ys'] + w['ym']
+    ER = 10**y[:,0]                                              # arcsec
+    
+    return ER, np.clip(10**y[:,1] - EPS, 0, None)*ER**2         # arcsec, arcsec^2
+
+
+#> fraction of galaxies outside the training ranges
+def outside(X, loc=loc):
+    w = load(loc)
+    return float(np.mean(np.any((X < w['xmin']) | (X > w['xmax']), axis=1)))

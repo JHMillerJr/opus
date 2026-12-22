@@ -29,15 +29,26 @@ from modules.units import u; u = u()
 """ #> DECLARATIONS ==================
 ================================== """
 
+#> opus paramRanges w/ the drawn priors
+RANGES = params.paramRanges()
+RANGES['nfw'][0]['x0']['fit']     = True
+RANGES['nfw'][0]['y0']['fit']     = True
+RANGES['nfw'][0]['theta']['fit']  = True
+RANGES['mult'][0]['norm']['fit']  = True
+RANGES['mult'][0]['theta']['fit'] = True
+RANGES['ex'][0]['norm']['init']   = 10**-1.3
+RANGES['ex'][0]['norm']['fit']    = True
+RANGES['ex'][0]['theta']['fit']   = True
+
 #> opus priors of the population test (no selection)
 PRIORS = {'priorDict':     params.getPriorDict(nfw=True, hern=True, red=True, oh25=True),
           'selDict':       params.getSelDict(res=False, slcs=False),
           'oh25_angles':   True,
-          'c_scatter_dex': 0,
+          'c_scatter_dex': 0.15,
           'msr_method':    '18mowla'}
 
 #> physical parameters compared in the population test
-PHYS = ['zl', 'zs', 'logmvir', 'c', 'logmstar', 're', 'q_nfw', 'q_hern', 'th_nfw', 'g', 'th_g', 'a1', 'a3', 'a4', 'offset']
+PHYS = ['zl', 'zs', 'logmvir', 'c', 'logmstar', 're', 'q_nfw', 'q_hern', 't_nfw', 'ex', 't_ex', 'a1', 'a3', 'a4', 'offset']
 
 #> declarations
 eval_dir = './modules/andata/eval_set/'   # accuracy-test chunks
@@ -53,7 +64,7 @@ def accuracy(nchunk=2, nper=10_000, workers=None, loc=network.loc):
     #> new galaxies (seeds after the training set)
     with ProcessPoolExecutor(workers or os.cpu_count()) as pool:
         list(pool.map(train.run_chunk, range(9000, 9000 + nchunk), [nper]*nchunk, [eval_dir]*nchunk))
-    d, X, Y = train.load_set(eval_dir)
+    d, X, _ = train.load_set(eval_dir)
     
     #> predictions
     ER, A_q = network.predict(X, loc)
@@ -93,7 +104,7 @@ def physical(bprofs):
 
 #> one chunk of galaxies from the opus priors --> inputs, physical parameters, exact ray measures
 def pop_chunk(seed, n=5000):
-    bp = params.bprofiles(n, seed=seed, **PRIORS)
+    bp = params.bprofiles(n, RANGES, seed=seed, **PRIORS)
     return network.features(bp), physical(bp), pd.DataFrame([train.measures(b) for b in bp])
 
 
@@ -169,7 +180,7 @@ def function(**kwargs):
     
     #> tests
     accuracy(nacc, workers=workers, loc=loc)
-    X, P, res = population(npop, workers, loc)
+    X, _, _ = population(npop, workers, loc)
     timing(X, loc)
     
     return
