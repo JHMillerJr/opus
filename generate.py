@@ -229,14 +229,14 @@ def image_kappa_gamma(images, bprof):
     return kappa, gamma
 
 
-#> adds the non-quad draws by number of images to counts (dict: number of images --> number of draws)
+#> adds the non-quad draws by number of images to counts
 def count_nonquads(nims, counts):
     n, c = np.unique(nims[nims != 5], return_counts=True)
     for k, v in zip(n, c): counts[int(k)] = counts.get(int(k), 0) + int(v)
     return counts
 
 
-#> caustic geometry: areas [arcsec^2] (tangential, radial, naked cusp, quad) + tangential caustic polygon [arcsec]
+#> caustic geometry: areas [arcsec^2]
 def caustic_geometry(xg, yg, bprof, verbose=True):
     
     #> modules
@@ -316,7 +316,7 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
     xg, yg = np.meshgrid(w, w)
     
     #> compiled galaxy
-    lens = profiles.compile_lens(bprof) if not bprof.get('tnfw') and not bprof.get('ms') else None
+    lens = profiles.compile_lens(bprof)
     
     #> deflection angles, calculating beta
     ax, ay   = profiles.alpha_points(xg, yg, bprof, lens) # arcsec
@@ -572,7 +572,8 @@ def gen(**kwargs):
     red_priors  = kwargs.get('red_priors' , redshifts is None) # redshift distribution (drawn if no redshifts given)
     oh25_priors = kwargs.get('oh25_priors', priors)            # oh 2025 axis ratios + m=3, m=4 multipoles
     priorDict   = kwargs.get('priorDict', params.getPriorDict(nfw=nfw_priors, hern=hern_priors, red=red_priors, oh25=oh25_priors))
-    selDict     = kwargs.get('selDict', params.getSelDict(**kwargs)) # selection effects (res, slcs, ER_resolution, ...)
+    selDict     = kwargs.get('selDict', params.getSelDict(**kwargs)) # selection effects (res, qcs, ER_resolution, ...)
+    selector    = kwargs.get('selector', 'andata')                   # 'andata' or 'lookup' selection
     
     #> if only one redshift is supplied, tile
     if redshifts is not None and np.ndim(redshifts) == 1: 
@@ -585,15 +586,17 @@ def gen(**kwargs):
     #> galaxies (supplied, otherwise drawn)
     bprofiles = kwargs.get('bprofiles', None)
     if bprofiles is None:
-        bprofiles   = params.bprofiles(**(kwargs | {'numGals':   numGals,                   # number of galaxies
-                                                    'ranges':    paramRanges,               # galaxy params
-                                                    'pix_arc':   np.full(numGals, pix_arc), # pix/arcsec
-                                                    'redshifts': redshifts,                 # (numGals, 2) or None
-                                                    'priorDict': priorDict,                 # what to draw from priors
-                                                    'selDict':   selDict,                   # selection effects
-                                                    'nph':       nph,                       # half pixel grid width (autoscaling)
-                                                    'seed':      seed,                      # random seed
-                                                    'cosmo':     cosmo}))                   # cosmology
+        draw        = params.andata_bprofiles
+        if selector == 'lookup': draw = params.bprofiles
+        bprofiles   = draw(**(kwargs | {'numGals':   numGals,                   # number of galaxies
+                                        'ranges':    paramRanges,               # galaxy params
+                                        'pix_arc':   np.full(numGals, pix_arc), # pix/arcsec
+                                        'redshifts': redshifts,                 # (numGals, 2) or None
+                                        'priorDict': priorDict,                 # what to draw from priors
+                                        'selDict':   selDict,                   # selection effects
+                                        'nph':       nph,                       # half pixel grid width (autoscaling)
+                                        'seed':      seed,                      # random seed
+                                        'cosmo':     cosmo}))                   # cosmology
     numGals = len(bprofiles) # number of galaxies (supplied or drawn)
     
     #> removing keys passed not in kwargs
@@ -769,7 +772,7 @@ if __name__ == '__main__':
     observables = getObservables(add=['d23'])
     out = gen(numGals=1, numSource=1,
               paramRanges=paramRanges,
-              priors=True, mult=[], ex=False, 
+              priors=False, mult=[], ex=False, 
               subh=False, verbose=True,
               c_scatter_dex=0,
               redshifts=(0.5, 2.0), seed=12, ER=True)

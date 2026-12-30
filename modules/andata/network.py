@@ -185,6 +185,58 @@ def predict(X, loc=loc):
     return ER, np.clip(10**y[:,1] - EPS, 0, None)*ER**2         # arcsec, arcsec^2
 
 
+#> einstein radii [arcsec] + quad areas [arcsec^2] of galaxies, exact outside the training ranges
+def lens_values(bprofs, loc=loc):
+    
+    #> modules
+    import newtlens
+    import modules.error as error
+    
+    #> network
+    X       = features(bprofs)
+    ER, A_q = predict(X, loc)
+    
+    #> galaxies outside the training ranges (padded by 0.1% of each range)
+    w   = load(loc)
+    pad = 1e-3*(w['xmax'] - w['xmin'])
+    out = np.flatnonzero(np.any((X < w['xmin'] - pad) | (X > w['xmax'] + pad), axis=1))
+    if len(out): error.highlight(f'{len(out)} galaxies outside the andata training ranges: exact ray caustics used')
+    
+    #> exact ray caustics
+    for i in out:
+        c      = newtlens.ray_caustics(bprofs[i])
+        ER[i]  = 0.0
+        A_q[i] = 0.0
+        if c['tcaus'] is None: continue
+        ER[i] = np.sqrt(newtlens.poly_area(c['tcrit'])/np.pi) # arcsec
+        if c['rcaus'] is not None: A_q[i] = newtlens.q_area(c) # arcsec^2
+    
+    return ER, A_q
+
+
+#> largest quad areas of the training galaxies in (zl, zs) bins
+@lru_cache(maxsize=None)
+def aref_table(loc=loc):
+    import pandas as pd
+    return pd.read_csv(loc.replace('.npz', '_aref.csv'))
+
+
+#> quad-area normalization at each galaxy's (zl, zs) [arcsec^2]
+def aref(zl, zs, loc=loc):
+    
+    #> table bins
+    d   = aref_table(loc)
+    zle = np.unique(d['zl_lo'])
+    zse = np.unique(d['zs_lo'])
+    A   = d['A_q_max'].to_numpy().reshape(len(zle), len(zse)) # arcsec^2
+    
+    #> bin of each galaxy (edge bins outside the table)
+    i = np.clip(np.searchsorted(zle, zl, side='right') - 1, 0, len(zle) - 1)
+    j = np.clip(np.searchsorted(zse, zs, side='right') - 1, 0, len(zse) - 1)
+    
+    return A[i, j]
+
+
 #> fraction of galaxies outside the training ranges
 def outside(X, loc=loc):
     w = load(loc)

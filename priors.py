@@ -768,9 +768,9 @@ def sample_priors_fast(numGals, **kwargs):
     
     #> selection
     selDict = kwargs.get('selDict', None) or {'res':  {'on': kwargs.get('sel_res', True)},
-                                              'slcs': {'on': kwargs.get('sel_slcs', True)}}
+                                              'qcs':  {'on': kwargs.get('sel_qcs', True)}}
     res_on  = selDict['res']['on']
-    slcs_on = selDict['slcs']['on']
+    qcs_on  = selDict['qcs']['on']
     ER_res  = selDict['res'].get('ER_resolution', kwargs.get('ER_resolution', 0.15))
     
     #> random seed
@@ -809,7 +809,7 @@ def sample_priors_fast(numGals, **kwargs):
         B_all, FER_all = np.ones(numGals), np.full(numGals, FER.max())
         
         #> oh 2025 axis ratios + shear drawn w/ weight w(q_n, q_h, g, tg)
-        if envelope and slcs_on:
+        if envelope and qcs_on:
             grid = lookup.pack_axes(axes)
             def w(q_n, q_h, g, tg):
                 pts = np.column_stack((q_n, q_h, g, lookup.fold_angle(tg - theta_h)))
@@ -841,7 +841,7 @@ def sample_priors_fast(numGals, **kwargs):
         Fe, iz, wz = hmf_cdf_at(z[g,0], edges, table, h)
         Pk = np.clip(np.diff(Fe, axis=1), 0, None)
         Ek = np.ones_like(Pk)
-        if slcs_on and envelope: Ek = np.minimum(cap, B_all[g,None]*np.maximum(Rnode[izl,izs][:,n0], Rnode[izl,izs][:,n1]))
+        if qcs_on and envelope: Ek = np.minimum(cap, B_all[g,None]*np.maximum(Rnode[izl,izs][:,n0], Rnode[izl,izs][:,n1]))
         if res_on and envelope: Ek = np.where(FER_all[g,None]*np.maximum(Enode[izl,izs][:,n0], Enode[izl,izs][:,n1]) >= ER_res, Ek, 0.0)
         W = Ek*Pk
         Z = W.sum(axis=1)
@@ -882,7 +882,7 @@ def sample_priors_fast(numGals, **kwargs):
         #> selection (accept w/ p_quad / bound)
         acc = np.ones(len(gi), dtype=bool)
         if res_on:  acc &= (ER >= ER_res) & np.isfinite(ER)
-        if slcs_on:
+        if qcs_on:
             bound  = Ek[gi, k]*wq
             nviol += int(np.sum(acc & (p_quad > bound + 1e-12)))
             acc   &= np.random.random(len(gi))*bound < p_quad

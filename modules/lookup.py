@@ -346,27 +346,27 @@ def pixel_scale(ER, nph=50, r_pix_percentage=0.5):
                      where=ER > 0)
 
 
-#> selection (selDict from params.getSelDict, otherwise the older sel_res / sel_slcs kwargs)
+#> selection (selDict from params.getSelDict, otherwise the older sel_res / sel_qcs kwargs)
 def selection(ERs, p_quad, **kwargs):
 
     #> kwargs
     ER_resolution = kwargs.get('ER_resolution', 0.15)
     selDict = kwargs.get('selDict', None) or {'res':  {'on': kwargs.get('sel_res', True), 'ER_resolution': ER_resolution},
-                                              'slcs': {'on': kwargs.get('sel_slcs', True)}}
+                                              'qcs':  {'on': kwargs.get('sel_qcs', True)}}
     sel_res = selDict['res']['on']
-    sel_slcs = selDict['slcs']['on']
+    sel_qcs = selDict['qcs']['on']
     ER_resolution = selDict['res'].get('ER_resolution', ER_resolution)
 
     #> no selection
-    if not sel_res and not sel_slcs:
+    if not sel_res and not sel_qcs:
         return np.ones(len(ERs), dtype=bool)
 
     #> selection effects
-    if sel_res and sel_slcs:
+    if sel_res and sel_qcs:
         return ((ERs >= ER_resolution) & np.isfinite(ERs) &
                 (np.random.random(len(ERs)) < p_quad))
 
-    if sel_res and not sel_slcs:
+    if sel_res and not sel_qcs:
         return ((ERs >= ER_resolution) & np.isfinite(ERs))
 
     return (np.random.random(len(ERs)) < p_quad)

@@ -241,7 +241,7 @@ def getPriorDict(nfw=False, hern=False, red=False, oh25=False, **kwargs):
 
 
 #> returns selection dictionary (selection effects used when drawing from priors)
-def getSelDict(res=True, slcs=True, **kwargs):
+def getSelDict(res=True, qcs=True, **kwargs):
     
     #> kwargs
     all_          = kwargs.get('all', None)            # sets every selection effect
@@ -249,7 +249,7 @@ def getSelDict(res=True, slcs=True, **kwargs):
     
     #> selection effects
     selDict = {'res' : {'on': res,  'ER_resolution': ER_resolution}, # resolution: ER >= ER_resolution & finite
-               'slcs': {'on': slcs}}                                 # quad cross section: random < q_area/q_area_max
+               'qcs':  {'on': qcs}}                                  # quad cross section: random < q_area/q_area_max
     
     #> setting all
     if all_ is not None:
@@ -561,10 +561,10 @@ def bprofiles(numGals, ranges=None, **kwargs):
     cosmo     = kwargs.get('cosmo', u.cosmo)
     priorDict = kwargs.get('priorDict', getPriorDict())
     redshifts = kwargs.get('redshifts', None)
-    mdef      = kwargs.get('mdef', 'vir') # halo mass definition ('vir' or '200c')
+    mdef      = kwargs.get('mdef', 'vir')       # halo mass definition ('vir' or '200c')
     angles    = kwargs.get('oh25_angles', True) # oh 2025 multipole angles (False = paramRanges)
     oh25      = priorDict.get('oh25', False)
-    #> (seed, dist_all, norm_mu, norm_cov, norm_std, norm_std_perc, norm_lb, norm_ub (tnorm, norm, tlognorm, lognorm params), uni_lb, uni_ub --> make_sampler)
+    pyhalo    = kwargs.get('pyhalo', True)      # pyhalo subhalos while building
     
     #> halo mass definition, 'vir' or '200c'
     if mdef not in ['vir', '200c']: 
@@ -655,6 +655,7 @@ def bprofiles(numGals, ranges=None, **kwargs):
     deltas  = cosmology.densityContrast(zls, cosmo=cosmo) if mdef == 'vir' else np.full(numGals, 200.)
     simple  = len(ranges.get('subh', [])) == 0
     oh25_v  = {c: df[c].to_numpy() for c in ['axisrat', 'axisrat_h', 'a3', 'theta3', 'a4', 'theta4']} if oh25 else {}
+    coa0    = [prof['cone_opening_angle_arcsec'] for prof in ranges.get('subh', [])] # supplied cone diameters (None = ER-based)
     shear_v = {c: df[c].to_numpy() for c in ['g', 'theta_g']} if shear else {}
     
     #> creating batch profiles!
@@ -704,7 +705,10 @@ def bprofiles(numGals, ranges=None, **kwargs):
         #> galaxy's prior draws (lookup ER, ...; None if no priors)
         if df is not None: df_i = {'ER': ERs[i]} if simple else df.loc[i]
         else:              df_i = None
-        for prof in ranges.get('subh', []): profiles.subh_params(prof, df_i, ranges, mdef, cosmo) # cone diameter, host mass & concentration (200c)
+        subhs = ranges.get('subh', []) if pyhalo else []
+        for prof, coa in zip(subhs, coa0):
+            prof['cone_opening_angle_arcsec'] = coa                 # each galaxy's own cone
+            profiles.subh_params(prof, df_i, ranges, mdef, cosmo)  # cone diameter, host mass & concentration (200c)
         
         #> appending galaxy
         gal   = {k: ([dict(d) for d in v] if isinstance(v, list) else v) for k, v in ranges.items()} if simple else deepcopy(ranges)
@@ -721,6 +725,78 @@ def bprofiles(numGals, ranges=None, **kwargs):
         batch_profiles.append(gal)
     
     return batch_profiles
+
+
+#> galaxies drawn from the priors, selected by andata
+def andata_bprofiles(numGals, ranges=None, **kwargs):
+    
+    #> modules
+    import profiles
+    import modules.lookup as lookup
+    import modules.error as error
+    import modules.andata.network as network
+    
+    #> unpacking kwargs
+    selDict   = kwargs.get('selDict', getSelDict())                                  # selection effects
+    redshifts = kwargs.get('redshifts', None)                                        # kept when redrawing
+    seed      = kwargs.get('seed', None)                                             # random seed
+    nph       = kwargs.get('nph', 50)                                                # half pixel grid width
+    rpix      = kwargs.get('r_pix_percentage', 0.5)                                  # ER fraction of nph
+    loc       = kwargs.get('andata_loc', './modules/andata/andata_6x256_prior.npz')  # weights file
+    maxTries  = kwargs.get('maxTries', 10_000)                                       # rejection rounds
+    mdef      = kwargs.get('mdef', 'vir')                                            # halo mass definition
+    cosmo     = kwargs.get('cosmo', u.cosmo)                                         # cosmology
+    
+    #> declarations
+    res, qcs = selDict['res'], selDict['qcs']
+    gals     = np.empty(numGals, dtype=object)
+    pending  = np.arange(numGals)
+    nclip    = 0
+    nfail    = 0
+    
+    #> rejection rounds
+    for r in range(maxTries):
+        
+        #> drawing the pending galaxies (no lookup selection, supplied redshifts kept)
+        z     = None if redshifts is None else np.asarray(redshifts, dtype=object)[pending]
+        s     = None if seed is None else int(np.random.SeedSequence([seed, r]).generate_state(1)[0])
+        kw    = kwargs | {'redshifts': z, 'seed': s, 'selDict': getSelDict(all=False), 'pyhalo': False}
+        bp    = np.empty(len(pending), dtype=object)
+        bp[:] = bprofiles(len(pending), ranges, **kw)
+        
+        #> einstein radii + quad areas
+        ER, A_q = network.lens_values(list(bp), loc)
+        zl      = np.array([b['zl'] for b in bp])
+        zs      = np.array([b['zs'] for b in bp])
+        
+        #> selection
+        acc = np.ones(len(bp), dtype=bool)
+        if res['on']: acc &= ER >= res.get('ER_resolution', 0.15)
+        if qcs['on']:
+            p      = A_q/network.aref(zl, zs, loc)
+            nclip += int(np.sum(acc & (p > 1)))
+            acc   &= np.random.random(len(bp)) < p
+        
+        #> last round: the never accepted are kept
+        if r == maxTries - 1: nfail = int(np.sum(~acc))
+        if nfail: acc[:] = True
+        
+        #> accepted galaxies: pixel scale + subhalos
+        pa = lookup.pixel_scale(ER, nph, rpix) # pix/arcsec
+        for i, b, e, pix in zip(pending[acc], bp[acc], ER[acc], pa[acc]):
+            if np.isfinite(pix): b['pix_arc'] = pix
+            for prof in b.get('subh', []): profiles.subh_params(prof, {'ER': e}, b, mdef, cosmo)
+            gals[i] = b
+        
+        #> still pending
+        pending = pending[~acc]
+        if not len(pending): break
+    
+    #> warnings
+    if nfail: error.highlight(f'Could not find accepted samples for {nfail} galaxies')
+    if nclip: error.highlight(f'{nclip} galaxies had A_q above A_ref (selected w/ probability 1)')
+    
+    return list(gals)
 
 
 """ #> GRID ==========================

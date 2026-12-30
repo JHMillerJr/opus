@@ -687,10 +687,7 @@ def ray_caustics(bprof, **kwargs):
     rmax  = kwargs.get('rmax', 15.0)      # outermost radius [arcsec]
     
     #> compiled lens
-    tnfw = bprof.get('tnfw', False)
-    ms   = bprof.get('ms', False)
-    lens = None
-    if not tnfw and not ms: lens = profiles.compile_lens(bprof)
+    lens = profiles.compile_lens(bprof)
     
     #> declarations
     phi  = 2 * np.pi * np.arange(nRay) / nRay                    # rad

@@ -42,7 +42,7 @@ RANGES['ex'][0]['theta']['fit']   = True
 
 #> opus priors of the population test (no selection)
 PRIORS = {'priorDict':     params.getPriorDict(nfw=True, hern=True, red=True, oh25=True),
-          'selDict':       params.getSelDict(res=False, slcs=False),
+          'selDict':       params.getSelDict(res=False, qcs=False),
           'oh25_angles':   True,
           'c_scatter_dex': 0.15,
           'msr_method':    '18mowla'}

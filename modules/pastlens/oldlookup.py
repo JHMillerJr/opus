@@ -531,26 +531,26 @@ def firstLook_selFunc_newt(df, **kwargs):
     df['p_quad'] = p_quad
     df['pix_arc'] = pix_arc
 
-    #> selection (selDict from params.getSelDict, otherwise the older sel_res / sel_slcs kwargs)
+    #> selection (selDict from params.getSelDict, otherwise the older sel_res / sel_qcs kwargs)
     selDict = kwargs.get('selDict', None) or {'res':  {'on': kwargs.get('sel_res', True), 'ER_resolution': ER_resolution},
-                                              'slcs': {'on': kwargs.get('sel_slcs', True)}}
+                                              'qcs':  {'on': kwargs.get('sel_qcs', True)}}
     sel_res = selDict['res']['on']
-    sel_slcs = selDict['slcs']['on']
+    sel_qcs = selDict['qcs']['on']
     ER_resolution = selDict['res'].get('ER_resolution', ER_resolution)
     
     #> no selection
-    if not sel_res and not sel_slcs:
+    if not sel_res and not sel_qcs:
         df['sel'] = np.ones(len(df), dtype=bool)
     
     #> selection effects
-    if sel_res and sel_slcs:
+    if sel_res and sel_qcs:
         df['sel'] = ((ER >= ER_resolution) & np.isfinite(ER) &
                      (np.random.random(len(df)) < p_quad))
     
-    if sel_res and not sel_slcs:
+    if sel_res and not sel_qcs:
         df['sel'] = ((ER >= ER_resolution) & np.isfinite(ER))
         
-    if not sel_res and sel_slcs:
+    if not sel_res and sel_qcs:
         df['sel'] = ((np.random.random(len(df)) < p_quad))
 
     return df
