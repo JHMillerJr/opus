@@ -269,6 +269,7 @@ def sample_priors_fast(numGals, **kwargs):
     q_nfw     = kwargs.get('oh25_nfw', None)         # nfw axis-ratio std, min, max
     shear     = kwargs.get('shear', None)            # ex shear settings (drawn w/ the oh 2025 axis ratios)
     theta_h   = kwargs.get('theta_h', 0.0)           # light position angle [deg]
+    logM_in   = kwargs.get('log10_M_vir', None)      # supplied halo masses, None = drawn
     
     #> selection
     selDict = kwargs.get('selDict', None) or {'res':  {'on': kwargs.get('sel_res', True)},
@@ -375,6 +376,7 @@ def sample_priors_fast(numGals, **kwargs):
         uu  = Fe[gi, k] + np.random.random(len(gi))*Pk[gi, k]
         lnM = hmf_invert(uu, iz[gi], wz[gi], table)
         logM = lnM/np.log(10) - np.log10(h)
+        if logM_in is not None: logM = np.asarray(logM_in, dtype=float)[g[gi]]
         
         #> scatter offsets + look-up
         nsm  = np.random.normal(size=len(gi))

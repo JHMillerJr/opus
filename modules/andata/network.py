@@ -45,7 +45,7 @@ FEATURES = ['log10_n_nfw',  # log10 nfw norm
 #> declarations
 EPS    = 1e-4                             # floor of A_q/ER^2
 ER_MIN = 0.03                             # smallest training ER [arcsec]
-loc    = './modules/andata/andata_6x256_prior_old.npz'    # trained weights
+loc    = './modules/andata/andata_6x256_prior.npz'        # trained weights
 
 
 """ #> INPUTS ========================
@@ -241,6 +241,31 @@ def aref(zl, zs, loc=loc, ER_max=np.inf):
     j = np.clip(np.searchsorted(zse, zs, side='right') - 1, 0, len(zse) - 1)
     
     return A[i, j]
+
+
+#> quad-area envelope beside the weights: (zl, zs, log10 M_vir) bins of the smallest tabulated cut >= ER_max (None w/o a table)
+@lru_cache(maxsize=None)
+def envelope(loc=loc, ER_max=np.inf):
+    
+    #> table
+    f = loc.replace('.npz', '_env.npz')
+    if not os.path.exists(f): return None
+    t = np.load(f)
+    E = t['E'][np.argmax(t['ER_cuts'] >= ER_max)] # arcsec^2
+    
+    return {'edges': (t['zl_edges'], t['zs_edges'], t['logM_edges']),
+            'E':     E,
+            'E_max': E.max()}
+
+
+#> (zl, zs, log10 M_vir) bin of each galaxy (edge bins outside the table)
+def env_bins(zl, zs, logM, edges):
+    return tuple(np.clip(np.searchsorted(e, x, side='right') - 1, 0, len(e) - 2) for e, x in zip(edges, (zl, zs, logM)))
+
+
+#> quad-area envelope at each galaxy's (zl, zs, log10 M_vir) [arcsec^2]
+def envelope_at(zl, zs, logM, env):
+    return env['E'][env_bins(zl, zs, logM, env['edges'])]
 
 
 #> fraction of galaxies outside the training ranges

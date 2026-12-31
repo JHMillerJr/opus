@@ -179,6 +179,17 @@ def hmf_invert(u, i, w, table):
     return lnm[lo] + np.clip(t, 0, 1)*(lnm[1] - lnm[0])
 
 
+#> halo masses [log10(solMass)] drawn at lens redshifts zl from the halo cdf table
+def hmf_draw(zl, table, h):
+    
+    #> neighbouring rows
+    zg = table[0]
+    i  = np.clip(np.searchsorted(zg, zl) - 1, 0, len(zg) - 2)
+    w  = np.clip((zl - zg[i]) / (zg[i+1] - zg[i]), 0, 1)
+    
+    return hmf_invert(np.random.random(len(zl)), i, w, table)/np.log(10) - np.log10(h)
+
+
 """ #> LENS REDSHIFTS ================
 ================================== """
 

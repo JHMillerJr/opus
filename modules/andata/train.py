@@ -2,7 +2,7 @@
 #> author: John Miller Jr
 #> descrp: trains andata: a training set of galaxies from broadened priors (or the opus priors), their einstein radii
 #>         + caustic areas along rays, then the network (pytorch), continued from its saved weights unless new,
-#>         and the quad-area normalization table of the selection
+#>         and the quad-area normalization + envelope tables of the selection
 
 """ #> IMPORTS =======================
 ================================== """
@@ -430,6 +430,69 @@ def aref_table(out=prior_dir, loc=network.loc, dzl=0.05, dzs=0.1):
     return f
 
 
+#> largest quad areas in (zl, zs, log10 M_vir) bins for each einstein-radius cut (exact + network values), raised to their
+#  neighbours, non-decreasing in zs + log10 M_vir, x safety; sparse bins raised to bins twice as wide, sparse wide bins to
+#  the largest --> npz beside the weights; test chunks: quad areas above it
+def env_table(out=prior_dir, loc=network.loc, dzl=0.1, dzs=0.2, dlm=0.25, safety=1.3, nmin=100):
+    
+    #> modules
+    from scipy.ndimage import maximum_filter
+    
+    #> chunks (training), bins (fine + twice as wide)
+    files  = sorted(glob.glob(os.path.join(out, 'chunk_*.parquet')))
+    cols   = ['zl', 'zs', 'logmvir', 'lens', 'radial', 'ER', 'A_q'] + INPUTS
+    fine   = (np.arange(0, 3.0 + dzl/2, dzl), np.arange(0, 5.0 + dzs/2, dzs), np.arange(11.5, 14.5 + dlm/2, dlm))
+    levels = [fine, tuple(e[::2] for e in fine)]
+    shapes = [tuple(len(e) - 1 for e in edges) for edges in levels]
+    A      = [np.zeros((len(ER_CUTS),) + s) for s in shapes]
+    N      = [np.zeros(s) for s in shapes]
+    
+    #> largest quad areas + galaxies in each bin
+    for f in files:
+        d     = pd.read_parquet(f, columns=cols)
+        ER, Q = network.predict(d[INPUTS].to_numpy(), loc)
+        Q_ex  = np.where(d['lens'] & d['radial'] & np.isfinite(d['A_q']), d['A_q'], 0.0)
+        for i, edges in enumerate(levels):
+            b = network.env_bins(d['zl'].to_numpy(), d['zs'].to_numpy(), d['logmvir'].to_numpy(), edges)
+            np.add.at(N[i], b, 1)
+            for c, cut in enumerate(ER_CUTS):
+                v = np.maximum(np.where(ER < cut, Q, 0.0), np.where(d['ER'] < cut, Q_ex, 0.0))
+                np.maximum.at(A[i][c], b, v)
+    
+    #> neighbours, non-decreasing in zs + log10 M_vir, safety factor, empty bins = largest
+    for i in range(len(levels)):
+        for c in range(len(ER_CUTS)):
+            E       = maximum_filter(A[i][c], size=3, mode='nearest')
+            E       = safety*np.maximum.accumulate(np.maximum.accumulate(E, axis=2), axis=1)
+            A[i][c] = np.where(N[i] > 0, E, E.max())
+    
+    #> sparse bins: fine bins raised to their wide bin, sparse wide bins to the largest
+    up = np.ix_(*[np.minimum(np.arange(n)//2, m - 1) for n, m in zip(shapes[0], shapes[1])])
+    E  = np.zeros_like(A[0])
+    for c in range(len(ER_CUTS)):
+        wide = np.where(N[1] < nmin, A[1][c].max(), A[1][c])
+        E[c] = np.where(N[0] < nmin, np.maximum(A[0][c], wide[up]), A[0][c])
+    
+    #> saving
+    f = loc.replace('.npz', '_env.npz')
+    np.savez(f, zl_edges=fine[0], zs_edges=fine[1], logM_edges=fine[2], ER_cuts=np.array(ER_CUTS), E=E)
+    network.envelope.cache_clear()
+    print(f'> quad-area envelope: largest {[round(E[c].max(), 3) for c in range(len(ER_CUTS))]} arcsec^2 for ER < {ER_CUTS} --> {f}', flush=True)
+    
+    #> test chunks: network quad areas (0.15 <= ER < cut) above the envelope
+    for c, cut in enumerate(ER_CUTS):
+        v, Et = [], []
+        for t in sorted(glob.glob(os.path.join(out, 'test_*.parquet'))):
+            d     = pd.read_parquet(t, columns=cols)
+            ER, Q = network.predict(d[INPUTS].to_numpy(), loc)
+            v.append(np.where((ER >= 0.15) & (ER < cut), Q, 0.0))
+            Et.append(network.envelope_at(d['zl'].to_numpy(), d['zs'].to_numpy(), d['logmvir'].to_numpy(), network.envelope(loc, cut)))
+        v, Et = np.concatenate(v), np.concatenate(Et)
+        print(f'>   test chunks, ER < {cut}: {np.sum(v > Et)} of {np.sum(v > 0)} lenses above it, weight lost {np.sum(np.maximum(v - Et, 0))/np.sum(v):.1e}', flush=True)
+    
+    return f
+
+
 """ #> FUNCTION ======================
 ================================== """
 
@@ -449,8 +512,8 @@ def function(**kwargs):
     #> new weights never overwrite a weights file
     if new and os.path.exists(loc): raise FileExistsError(f'{loc} exists: give the new weights another name (--weights)')
     
-    #> normalization table only
-    if kwargs.get('aref_only', False): return aref_table(out, loc)
+    #> normalization + envelope tables only
+    if kwargs.get('aref_only', False): return aref_table(out, loc), env_table(out, loc)
     
     #> training set (+ test chunks)
     if not kwargs.get('fit_only', False):
@@ -467,8 +530,9 @@ def function(**kwargs):
     #> saving
     print(f'> saved {network.save(model, scale, loc)}')
     
-    #> normalization table
+    #> normalization + envelope tables
     if prior: aref_table(out, loc)
+    if prior: env_table(out, loc)
     
     return model
 
@@ -503,7 +567,7 @@ if __name__ == '__main__':
     parser.add_argument('--new', action='store_true')                       # new weights (under a new --weights name)
     parser.add_argument('--prior', action='store_true')                     # training set from the opus priors
     parser.add_argument('--ntest', type=int, default=2)                     # held-out test chunks (opus priors)
-    parser.add_argument('--aref-only', action='store_true')                 # normalization table only
+    parser.add_argument('--aref-only', action='store_true')                 # normalization + envelope tables only
     args = parser.parse_args()
 
     #> running

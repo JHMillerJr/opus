@@ -731,6 +731,33 @@ def bprofiles(numGals, ranges=None, **kwargs):
     return batch_profiles
 
 
+#> redshifts + halo masses of n candidates, each kept w/ probability E/E_max of the andata envelope
+def envelope_draws(n, zin, env, **kwargs):
+    
+    #> modules
+    import modules.priors as priors
+    import modules.andata.network as network
+    
+    #> halo cdf table
+    ccosmo = cosmology.colossus_cosmology(kwargs.get('cosmo', u.cosmo))
+    h      = ccosmo.H0 / 100
+    table  = priors.halo_cdf_table(h, ccosmo.Om0, kwargs.get('hmf_log10Mmin', 11.5), kwargs.get('hmf_log10Mmax', 14.5),
+                                   kwargs.get('mdef', 'vir'), kwargs.get('hmf_ngrid', 4096))
+    
+    #> drawing until every candidate is kept
+    z, logM, E = np.zeros((n, 2)), np.zeros(n), np.zeros(n)
+    todo = np.arange(n)
+    while len(todo):
+        zt   = priors.draw_redshifts(len(todo), **(kwargs | {'redshifts': None if zin is None else zin[todo]}))
+        mt   = priors.hmf_draw(zt[:,0], table, h)
+        et   = network.envelope_at(zt[:,0], zt[:,1], mt, env)
+        keep = np.random.random(len(todo))*env['E_max'] < et
+        z[todo[keep]], logM[todo[keep]], E[todo[keep]] = zt[keep], mt[keep], et[keep]
+        todo = todo[~keep]
+    
+    return z, logM, E
+
+
 #> galaxies drawn from the priors, selected by andata
 def andata_bprofiles(numGals, ranges=None, **kwargs):
     
@@ -752,6 +779,7 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
     mdef      = kwargs.get('mdef', 'vir')                                            # halo mass definition
     cosmo     = kwargs.get('cosmo', u.cosmo)                                         # cosmology
     aref_max  = kwargs.get('aref_max', None)                                         # global quad-area normalization [arcsec^2]
+    env_on    = kwargs.get('andata_env', True)                                       # (zl, zs, log10 M_vir) quad-area envelope, if tabulated
     
     #> declarations
     res, qcs = selDict['res'], selDict['qcs']
@@ -766,6 +794,11 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
     zin   = None if redshifts is None else np.broadcast_to(np.array(redshifts, dtype=object).reshape(-1, 2), (numGals, 2))
     given = np.zeros(numGals, dtype=bool) if zin is None else ~np.all(zin == None, axis=1)
     
+    #> envelope (quad-area selection, table beside the weights)
+    env = None
+    if env_on and qcs['on']: env = network.envelope(loc, ER_max)
+    use_env = env is not None
+    
     #> global quad-area normalization (drawn redshifts)
     if aref_max is None: aref_max = network.aref_rows(ER_max, loc)['A_q_max'].max() # arcsec^2
     
@@ -777,7 +810,14 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
         cand  = np.repeat(pending, K)
         z     = None if zin is None else zin[cand]
         s     = None if seed is None else int(np.random.SeedSequence([seed, r]).generate_state(1)[0])
-        kw    = kwargs | {'redshifts': z, 'seed': s, 'selDict': getSelDict(all=False), 'pyhalo': False}
+        
+        #> envelope: redshifts + halo masses first (own seed)
+        logM = None
+        if use_env and seed is not None: np.random.seed(np.random.SeedSequence([seed, r, 1]).generate_state(1)[0])
+        if use_env: z, logM, E = envelope_draws(len(cand), z, env, **kwargs)
+        
+        #> galaxies
+        kw    = kwargs | {'redshifts': z, 'log10_M_vir': logM, 'seed': s, 'selDict': getSelDict(all=False), 'pyhalo': False}
         bp    = np.empty(len(cand), dtype=object)
         bp[:] = bprofiles(len(cand), ranges, **kw)
         
@@ -791,6 +831,7 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
         if res['on']: acc &= (ER >= res.get('ER_resolution', 0.15)) & (ER < ER_max)
         if qcs['on']:
             A_ref  = np.where(given[cand], network.aref(zl, zs, loc, ER_max), aref_max) # arcsec^2
+            if use_env: A_ref = E
             p      = A_q/A_ref
             nclip += int(np.sum(acc & (p > 1)))
             acc   &= np.random.random(len(bp)) < p
