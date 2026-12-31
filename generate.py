@@ -616,17 +616,16 @@ def gen(**kwargs):
     def draw_gals(n, s):
         z = redshifts
         if np.ndim(redshifts) == 1: z = np.tile(np.array(redshifts, dtype=object), (n, 1)) # same (zl, zs) for every galaxy
-        draw = params.andata_bprofiles
-        if selector == 'lookup': draw = params.bprofiles
-        return draw(**(dkw | {'numGals':   n,                   # number of galaxies
-                              'ranges':    paramRanges,         # galaxy params
-                              'pix_arc':   np.full(n, pix_arc), # pix/arcsec
-                              'redshifts': z,                   # (n, 2) or None
-                              'priorDict': priorDict,           # what to draw from priors
-                              'selDict':   selDict,             # selection effects
-                              'nph':       nph,                 # half pixel grid width (autoscaling)
-                              'seed':      s,                   # random seed
-                              'cosmo':     cosmo}))             # cosmology
+        return params.bprofiles(**(dkw | {'numGals':   n,                   # number of galaxies
+                                          'ranges':    paramRanges,         # galaxy params
+                                          'pix_arc':   np.full(n, pix_arc), # pix/arcsec
+                                          'redshifts': z,                   # (n, 2) or None
+                                          'priorDict': priorDict,           # what to draw from priors
+                                          'selDict':   selDict,             # selection effects
+                                          'selector':  selector,            # 'andata' or 'lookup' selection
+                                          'nph':       nph,                 # half pixel grid width (autoscaling)
+                                          'seed':      s,                   # random seed
+                                          'cosmo':     cosmo}))             # cosmology
     
     #> galaxies (supplied, otherwise drawn)
     bprofiles = kwargs.get('bprofiles', None)

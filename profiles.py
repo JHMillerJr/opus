@@ -375,7 +375,7 @@ def mult_params(prof, df, host):
         return prof
     
     #> no einstein radius
-    no_ER = df is None or not np.isfinite(df['ER'])
+    no_ER = df is None or not np.all(np.isfinite(df['ER']))
     if no_ER and prof.get('slope', 2) != 2: 
         error.phrase('oh25 conversion with slope != 2 needs the lookup ER (priors on)')
     

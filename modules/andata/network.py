@@ -11,6 +11,7 @@ import os
 import sys
 import numpy as np
 from functools import lru_cache
+from scipy.special import expit
 
 #> adding dir to sys paths
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -51,50 +52,56 @@ loc    = './modules/andata/andata_6x256_prior.npz'        # trained weights
 """ #> INPUTS ========================
 ================================== """
 
-#> network inputs of each galaxy (params.bprofiles)
-def features(bprofs):
+#> network inputs of one galaxy, or of galaxy arrays (params.galaxy_arrays)
+def inputs(b):
+    
+    #> profiles
+    nfw  = b['nfw'][0]
+    hern = b['hern'][0]
+    ex   = (b.get('ex') or [{'norm': 0.0, 'theta': 0.0}])[0]
+    mult = {p['m']: p for p in b.get('mult', [])}
+    mp   = lambda m: mult.get(m, {'norm': 0.0, 'theta': 0.0})
     
     #> declarations
-    X = np.zeros((len(bprofs), len(FEATURES)))
+    k   = u.arc_rad / b['angDist']                                  # kpc --> arcsec
+    ang = lambda p, m: np.radians(m*(p['theta'] - hern['theta']))   # deg --> rad
+    
+    #> nfw offset in the light frame
+    th = np.radians(hern['theta'])      # deg --> rad
+    dx = nfw['x0'] - hern['x0']         # arcsec
+    dy = nfw['y0'] - hern['y0']         # arcsec
+    
+    #> inputs
+    return [np.log10(nfw['radius']*nfw['rho0']/b['sigCrit']),    # log10_n_nfw  | log10(r_s*rho0/Sigma_cr), rho0 = 4 rho_s
+            np.log10(nfw['radius']*k),                           # log10_r_nfw  | log10(r_s/D_l)
+            np.log10(hern['radius']*hern['norm']/b['sigCrit']),  # log10_n_hern | log10(r_b*rho0/Sigma_cr), rho0 = M*/(2 pi r_b^3)
+            np.log10(hern['radius']*k),                          # log10_r_hern | log10(r_b/D_l)
+            nfw['axisrat'],                                      # q_nfw        | b/a
+            hern['axisrat'],                                     # q_hern       | b/a
+            np.cos(ang(nfw, 2)),                                 # c_nfw        | cos[ 2(t_nfw - t_hern) ]
+            np.sin(ang(nfw, 2)),                                 # s_nfw        | sin[ 2(t_nfw - t_hern) ]
+            ex['norm']*np.cos(ang(ex, 2)),                       # c_ex         | ex_gamma cos[ 2(t_ex - t_hern) ]
+            ex['norm']*np.sin(ang(ex, 2)),                       # s_ex         | ex_gamma sin[ 2(t_ex - t_hern) ]
+            dx*np.cos(th) + dy*np.sin(th),                       # dx_nfw       | dx cos(t_hern) + dy sin(t_hern), dx = x0_nfw - x0_hern
+            dy*np.cos(th) - dx*np.sin(th),                       # dy_nfw       | dy cos(t_hern) - dx sin(t_hern), dy = y0_nfw - y0_hern
+            mp(1)['norm']*np.cos(ang(mp(1), 1)),                 # c_m1         | a_1 cos(t_m1 - t_hern)
+            mp(1)['norm']*np.sin(ang(mp(1), 1)),                 # s_m1         | a_1 sin(t_m1 - t_hern)
+            mp(3)['norm']*np.cos(ang(mp(3), 3)),                 # c_m3         | a_3 cos[ 3(t_m3 - t_hern) ]
+            mp(3)['norm']*np.sin(ang(mp(3), 3)),                 # s_m3         | a_3 sin[ 3(t_m3 - t_hern) ]
+            mp(4)['norm']*np.cos(ang(mp(4), 4)),                 # c_m4         | a_4 cos[ 4(t_m4 - t_hern) ]
+            mp(4)['norm']*np.sin(ang(mp(4), 4))]                 # s_m4         | a_4 sin[ 4(t_m4 - t_hern) ]
+
+
+
+#> network inputs of each galaxy (params.bprofiles), or of galaxy arrays (params.galaxy_arrays)
+def features(bprofs):
+    
+    #> galaxy arrays
+    if isinstance(bprofs, dict): return np.column_stack(np.broadcast_arrays(*inputs(bprofs)))
     
     #> each galaxy
-    for i, b in enumerate(bprofs):
-        
-        #> profiles
-        nfw  = b['nfw'][0]
-        hern = b['hern'][0]
-        ex   = (b.get('ex') or [{'norm': 0.0, 'theta': 0.0}])[0]
-        mult = {p['m']: p for p in b.get('mult', [])}
-        mp   = lambda m: mult.get(m, {'norm': 0.0, 'theta': 0.0})
-        
-        #> declarations
-        k   = u.arc_rad / b['angDist']                                  # kpc --> arcsec
-        ang = lambda p, m: np.radians(m*(p['theta'] - hern['theta']))   # deg --> rad
-        
-        #> nfw offset in the light frame
-        th = np.radians(hern['theta'])      # deg --> rad
-        dx = nfw['x0'] - hern['x0']         # arcsec
-        dy = nfw['y0'] - hern['y0']         # arcsec
-        
-        #> inputs
-        X[i] = [np.log10(nfw['radius']*nfw['rho0']/b['sigCrit']),    # log10_n_nfw  | log10(r_s*rho0/Sigma_cr), rho0 = 4 rho_s
-                np.log10(nfw['radius']*k),                           # log10_r_nfw  | log10(r_s/D_l)
-                np.log10(hern['radius']*hern['norm']/b['sigCrit']),  # log10_n_hern | log10(r_b*rho0/Sigma_cr), rho0 = M*/(2 pi r_b^3)
-                np.log10(hern['radius']*k),                          # log10_r_hern | log10(r_b/D_l)
-                nfw['axisrat'],                                      # q_nfw        | b/a
-                hern['axisrat'],                                     # q_hern       | b/a
-                np.cos(ang(nfw, 2)),                                 # c_nfw        | cos[ 2(t_nfw - t_hern) ]
-                np.sin(ang(nfw, 2)),                                 # s_nfw        | sin[ 2(t_nfw - t_hern) ]
-                ex['norm']*np.cos(ang(ex, 2)),                       # c_ex         | ex_gamma cos[ 2(t_ex - t_hern) ]
-                ex['norm']*np.sin(ang(ex, 2)),                       # s_ex         | ex_gamma sin[ 2(t_ex - t_hern) ]
-                dx*np.cos(th) + dy*np.sin(th),                       # dx_nfw       | dx cos(t_hern) + dy sin(t_hern), dx = x0_nfw - x0_hern
-                dy*np.cos(th) - dx*np.sin(th),                       # dy_nfw       | dy cos(t_hern) - dx sin(t_hern), dy = y0_nfw - y0_hern
-                mp(1)['norm']*np.cos(ang(mp(1), 1)),                 # c_m1         | a_1 cos(t_m1 - t_hern)
-                mp(1)['norm']*np.sin(ang(mp(1), 1)),                 # s_m1         | a_1 sin(t_m1 - t_hern)
-                mp(3)['norm']*np.cos(ang(mp(3), 3)),                 # c_m3         | a_3 cos[ 3(t_m3 - t_hern) ]
-                mp(3)['norm']*np.sin(ang(mp(3), 3)),                 # s_m3         | a_3 sin[ 3(t_m3 - t_hern) ]
-                mp(4)['norm']*np.cos(ang(mp(4), 4)),                 # c_m4         | a_4 cos[ 4(t_m4 - t_hern) ]
-                mp(4)['norm']*np.sin(ang(mp(4), 4))]                 # s_m4         | a_4 sin[ 4(t_m4 - t_hern) ]
+    X = np.zeros((len(bprofs), len(FEATURES)))
+    for i, b in enumerate(bprofs): X[i] = inputs(b)
     
     return X
 
@@ -129,6 +136,7 @@ def save(model, scale, loc=loc):
     #> saving
     np.savez(loc, **w)
     load.cache_clear()
+    load32.cache_clear()
     
     return loc
 
@@ -140,6 +148,12 @@ def save(model, scale, loc=loc):
 @lru_cache(maxsize=None)
 def load(loc=loc):
     with np.load(loc) as f: return dict(f)
+
+
+#> trained layers in float32
+@lru_cache(maxsize=None)
+def load32(loc=loc):
+    return {k: v.astype(np.float32) for k, v in load(loc).items() if k[0] in 'Wb'}
 
 
 #> circular mean convergence of the nfw + hernquist at th [arcsec], from the network inputs
@@ -163,19 +177,20 @@ def predict(X, loc=loc):
     
     #> weights
     w = load(loc)
+    W = load32(loc)
     n = len([k for k in w if k.startswith('W')])
     
     #> activation: silu, relu for older weights
     act = lambda h: np.maximum(h, 0)
-    if str(w.get('act', 'relu')) == 'silu': act = lambda h: 0.5*h*(1 + np.tanh(0.5*h))
+    if str(w.get('act', 'relu')) == 'silu': act = lambda h: h*expit(h)
     
-    #> hidden layers
-    h = (X - w['xm'])/w['xs']
+    #> hidden layers in float32
+    h = ((X - w['xm'])/w['xs']).astype(np.float32)
     for i in range(n - 1):
-        h = act(h @ w[f'W{i}'] + w[f'b{i}'])
+        h = act(h @ W[f'W{i}'] + W[f'b{i}'])
     
     #> outputs
-    y  = (h @ w[f'W{n-1}'] + w[f'b{n-1}'])*w['ys'] + w['ym']
+    y  = (h @ W[f'W{n-1}'] + W[f'b{n-1}']).astype(float)*w['ys'] + w['ym']
     
     #> below the training range (circular ER < ER_MIN): not lenses
     y[kbar(X, ER_MIN) < 1] = -np.inf
@@ -196,10 +211,8 @@ def lens_values(bprofs, loc=loc):
     X       = features(bprofs)
     ER, A_q = predict(X, loc)
     
-    #> galaxies outside the training ranges (padded by 0.1% of each range)
-    w   = load(loc)
-    pad = 1e-3*(w['xmax'] - w['xmin'])
-    out = np.flatnonzero(np.any((X < w['xmin'] - pad) | (X > w['xmax'] + pad), axis=1))
+    #> galaxies outside the training ranges
+    out = out_of_range(X, loc)
     if len(out): error.highlight(f'{len(out)} galaxies outside the andata training ranges: exact ray caustics used')
     
     #> exact ray caustics
@@ -266,6 +279,13 @@ def env_bins(zl, zs, logM, edges):
 #> quad-area envelope at each galaxy's (zl, zs, log10 M_vir) [arcsec^2]
 def envelope_at(zl, zs, logM, env):
     return env['E'][env_bins(zl, zs, logM, env['edges'])]
+
+
+#> galaxies outside the training ranges (padded by 0.1% of each range)
+def out_of_range(X, loc=loc):
+    w   = load(loc)
+    pad = 1e-3*(w['xmax'] - w['xmin'])
+    return np.flatnonzero(np.any((X < w['xmin'] - pad) | (X > w['xmax'] + pad), axis=1))
 
 
 #> fraction of galaxies outside the training ranges

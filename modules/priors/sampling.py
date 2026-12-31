@@ -40,7 +40,7 @@ def sample_priors(numGals, **kwargs):
     seed      = kwargs.get('seed', None)        # random seed
     df_in     = kwargs.get('df_in', None)       # galaxy values for priors that are off (log10_M_vir, c_vir, log10_M_star, R_eff)
     redraw    = kwargs.get('redraw', None)      # redraw(inds) --> new df_in rows for rejected galaxies (varied params)
-    selDict   = kwargs.get('selDict', None) or {'res': {'on': True}, 'qcs': {'on': True}} # selection effects
+    selDict   = kwargs.get('selDict', None) or {'res': {'on': False}, 'qcs': {'on': False}} # selection effects
     use_lut   = selDict['res']['on'] or selDict['qcs']['on']                               # look-up tables
     
     #> fast sampler (every mass prior on, nothing else redrawn)
@@ -272,8 +272,8 @@ def sample_priors_fast(numGals, **kwargs):
     logM_in   = kwargs.get('log10_M_vir', None)      # supplied halo masses, None = drawn
     
     #> selection
-    selDict = kwargs.get('selDict', None) or {'res':  {'on': kwargs.get('sel_res', True)},
-                                              'qcs':  {'on': kwargs.get('sel_qcs', True)}}
+    selDict = kwargs.get('selDict', None) or {'res':  {'on': kwargs.get('sel_res', False)},
+                                              'qcs':  {'on': kwargs.get('sel_qcs', False)}}
     res_on  = selDict['res']['on']
     qcs_on  = selDict['qcs']['on']
     use_lut = res_on or qcs_on

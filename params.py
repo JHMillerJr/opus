@@ -544,8 +544,8 @@ def sample_from_priors(numGals, ranges, varied_params, draws, **kwargs):
 """ #> BPROFS ========================
 ================================== """
 
-#> returns batch profiles based on parameter ranges
-def bprofiles(numGals, ranges=None, **kwargs):
+#> galaxy params as arrays: one ranges dict, each varied or drawn param an array over the galaxies
+def galaxy_arrays(numGals, ranges=None, **kwargs):
     
     #>>># KWARGS, EDITS, & CHECKS #<<<#
     
@@ -646,89 +646,130 @@ def bprofiles(numGals, ranges=None, **kwargs):
         #> default pix_arc where there is no look-up ER
         pix_arc = np.where(np.isnan(pix_lut), float(ranges['pix_arc']), pix_lut)
     
-    #>>># CREATING BPROFS #<<<#
+    #>>># GALAXY ARRAYS #<<<#
     
-    #> per-galaxy arrays (prior draws, cosmology)
-    zls     = np.array([r[0] for r in redshifts], dtype=float)
-    zss     = np.array([r[1] for r in redshifts], dtype=float)
-    prior_v = {} if df is None else {loc['sample']: df[loc['sample']].to_numpy() for loc in PRIOR_LOCS.values() if priorDict[loc['group']]}
-    ERs     = None if df is None else df['ER'].to_numpy()
-    rhocs   = cosmology.critDensity(zls, cosmo=cosmo)              # solMass/kpc^3
-    sigCs   = cosmology.sigmaCrit_fast(zls, zss, cosmo=cosmo)      # solMass/kpc^2
-    angDs   = cosmology.angDist_fast(0*zls, zls, cosmo=cosmo)*1e3  # kpc
-    deltas  = cosmology.densityContrast(zls, cosmo=cosmo) if mdef == 'vir' else np.full(numGals, 200.)
-    simple  = len(ranges.get('subh', [])) == 0
-    oh25_v  = {c: df[c].to_numpy() for c in ['axisrat', 'axisrat_h', 'a3', 'theta3', 'a4', 'theta4']} if oh25 else {}
-    coa0    = [prof['cone_opening_angle_arcsec'] for prof in ranges.get('subh', [])] # supplied cone diameters (None = ER-based)
-    shear_v = {c: df[c].to_numpy() for c in ['g', 'theta_g']} if shear else {}
+    #> redshifts, pix_arc + cosmological params
+    ranges['zl']      = np.array([r[0] for r in redshifts], dtype=float)
+    ranges['zs']      = np.array([r[1] for r in redshifts], dtype=float)
+    ranges['pix_arc'] = np.asarray(pix_arc, dtype=float)
+    ranges['rhoc']    = cosmology.critDensity(ranges['zl'], cosmo=cosmo)                      # solMass/kpc^3
+    ranges['sigCrit'] = cosmology.sigmaCrit_fast(ranges['zl'], ranges['zs'], cosmo=cosmo)     # solMass/kpc^2
+    ranges['angDist'] = cosmology.angDist_fast(0*ranges['zl'], ranges['zl'], cosmo=cosmo)*1e3 # kpc
     
-    #> creating batch profiles!
-    batch_profiles = [] # each element is a galaxy
-    for i in range(numGals):
-        
-        #> setting redshifts & pix_arc
-        ranges['zl'] = redshifts[i][0]
-        ranges['zs'] = redshifts[i][1]
-        ranges['pix_arc'] = pix_arc[i]
-        
-        #> varied params
-        for j, p in enumerate(varied_params):
-            prof, ind, param, _ = p
-            ranges[prof][ind][param] = samples[j][i]
-        
-        #> prior draws (halo/stellar mass, concentration, R_e)
-        if df is not None:
-            for loc in PRIOR_LOCS.values():                # iterating thru each prior
-                if not priorDict[loc['group']]: continue   # if not used, continue
-                for prof in ranges[loc['prof']]: prof[loc['param']] = prior_v[loc['sample']][i]
-        
-        #> oh 2025 axis ratios + m=3, m=4 multipoles
-        if oh25:
-            ranges['nfw'][0]['axisrat'], ranges['hern'][0]['axisrat'] = oh25_v['axisrat'][i], oh25_v['axisrat_h'][i]
-            for prof in ranges.get('mult', []):
-                if prof['m'] in (3, 4):            prof['norm']  = oh25_v[f"a{prof['m']}"][i]
-                if prof['m'] in (3, 4) and angles: prof['theta'] = oh25_v[f"theta{prof['m']}"][i]
-        
-        #> ex shear drawn w/ the axis ratios
-        if shear: ranges['ex'][0]['norm'], ranges['ex'][0]['theta'] = shear_v['g'][i], shear_v['theta_g'][i]
-        
-        #> depend params (i.e., hern axisrat = 'p01' --> nfw axisrat)
-        for param, dic, name in depend_params:
-            dic[param] = names[name][param] # names[dependant_name][dependant_param]
-        
-        #> cosmological params
-        ranges['rhoc']    = rhocs[i]  # solMass/kpc^3
-        ranges['sigCrit'] = sigCs[i]  # solMass/kpc^2
-        ranges['angDist'] = angDs[i]  # kpc
-        delta             = deltas[i]
-        
-        #> calculated params
-        for prof in ranges.get('nfw', []):  profiles.nfw_params(prof, ranges['rhoc'], delta)    # radius, rho0
-        for prof in ranges.get('hern', []): profiles.hern_params(prof)                          # radius, norm
-        
-        #> galaxy's prior draws (lookup ER, ...; None if no priors)
-        if df is not None: df_i = {'ER': ERs[i]} if simple else df.loc[i]
-        else:              df_i = None
-        subhs = ranges.get('subh', []) if pyhalo else []
-        for prof, coa in zip(subhs, coa0):
-            prof['cone_opening_angle_arcsec'] = coa                 # each galaxy's own cone
-            profiles.subh_params(prof, df_i, ranges, mdef, cosmo)  # cone diameter, host mass & concentration (200c)
-        
-        #> appending galaxy
-        gal   = {k: ([dict(d) for d in v] if isinstance(v, list) else v) for k, v in ranges.items()} if simple else deepcopy(ranges)
-        names = profile_names(gal)
-        
-        #> params in kpc
-        for key, j, p in kpc: gal[key][j][p] *= u.arc_rad/ranges['angDist'] # kpc --> arcsec
-        
-        #> multipoles
-        for prof in gal.get('mult', []):
-            host = prof.get('host', None)
-            if host is not None and host not in names: error.phrase(f'multipole host {host} is not added')
-            profiles.mult_params(prof, df_i, names.get(host))
-        batch_profiles.append(gal)
+    #> varied params
+    for j, (prof, ind, param, _) in enumerate(varied_params): ranges[prof][ind][param] = samples[j]
     
-    return batch_profiles
+    #> prior draws (halo/stellar mass, concentration, R_e)
+    for loc in PRIOR_LOCS.values():
+        if df is None or not priorDict[loc['group']]: continue
+        for prof in ranges[loc['prof']]: prof[loc['param']] = df[loc['sample']].to_numpy()
+    
+    #> oh 2025 axis ratios + m=3, m=4 multipoles
+    if oh25:
+        ranges['nfw'][0]['axisrat'], ranges['hern'][0]['axisrat'] = df['axisrat'].to_numpy(), df['axisrat_h'].to_numpy()
+        for prof in ranges.get('mult', []):
+            if prof['m'] in (3, 4):            prof['norm']  = df[f"a{prof['m']}"].to_numpy()
+            if prof['m'] in (3, 4) and angles: prof['theta'] = df[f"theta{prof['m']}"].to_numpy()
+    
+    #> ex shear drawn w/ the axis ratios
+    if shear: ranges['ex'][0]['norm'], ranges['ex'][0]['theta'] = df['g'].to_numpy(), df['theta_g'].to_numpy()
+    
+    #> params in kpc
+    for key, j, p in kpc: ranges[key][j][p] = ranges[key][j][p]*(u.arc_rad/ranges['angDist']) # kpc --> arcsec
+    
+    #> depend params (i.e., hern axisrat = 'p01' --> nfw axisrat)
+    for param, dic, name in depend_params: dic[param] = names[name][param]
+    
+    #> calculated params
+    deltas = cosmology.densityContrast(ranges['zl'], cosmo=cosmo) if mdef == 'vir' else np.full(numGals, 200.)
+    for prof in ranges.get('nfw', []):  profiles.nfw_params(prof, ranges['rhoc'], deltas) # radius, rho0
+    for prof in ranges.get('hern', []): profiles.hern_params(prof)                        # radius, norm
+    
+    #> multipoles
+    ER    = np.full(numGals, np.nan) # look-up ER [arcsec]
+    names = profile_names(ranges)
+    if df is not None: ER = df['ER'].to_numpy()
+    for prof in ranges.get('mult', []):
+        host = prof.get('host', None)
+        if host is not None and host not in names: error.phrase(f'multipole host {host} is not added')
+        profiles.mult_params(prof, {'ER': ER}, names.get(host))
+    
+    return ranges | {'_n': numGals, '_ER': ER}
+
+
+#> one galaxy dict per index of the galaxy arrays (+ pyhalo subhalos from each galaxy's einstein radius)
+def galaxy_dicts(G, idx, ER=None, **kwargs):
+    
+    #> modules
+    import profiles
+    
+    #> unpacking kwargs
+    mdef   = kwargs.get('mdef', 'vir')    # halo mass definition
+    cosmo  = kwargs.get('cosmo', u.cosmo) # cosmology
+    pyhalo = kwargs.get('pyhalo', True)   # pyhalo subhalos
+    
+    #> galaxy i's value of a param
+    n    = G['_n']
+    pick = lambda v, i: v[i] if isinstance(v, np.ndarray) and v.shape == (n,) else v
+    
+    #> each galaxy
+    gals = []
+    for i in idx:
+        gal = {}
+        for k, v in G.items():
+            if k.startswith('_'):    continue
+            if isinstance(v, list): gal[k] = [{p: pick(x, i) for p, x in d.items()} for d in v]
+            else:                   gal[k] = pick(v, i)
+        subhs = gal.get('subh', [])
+        if not pyhalo: subhs = []
+        for prof in subhs: profiles.subh_params(prof, {'ER': ER[i]}, gal, mdef, cosmo)
+        gals.append(gal)
+    
+    return gals
+
+
+#> andata einstein radii + quad areas of the galaxy arrays (exact ray caustics outside the training ranges)
+def andata_values(G, loc):
+    
+    #> modules
+    import modules.andata.network as network
+    
+    #> network
+    X       = network.features(G)
+    ER, A_q = network.predict(X, loc)
+    
+    #> outside the training ranges
+    out = network.out_of_range(X, loc)
+    if len(out): ER[out], A_q[out] = network.lens_values(galaxy_dicts(G, out, pyhalo=False), loc)
+    
+    return ER, A_q # arcsec, arcsec^2
+
+
+#> galaxies from the ranges + priors: no selection, andata selection, or look-up selection (selector='lookup')
+def bprofiles(numGals, ranges=None, **kwargs):
+    
+    #> modules
+    import modules.andata.network as network
+    
+    #> unpacking kwargs
+    selDict  = kwargs.get('selDict', getSelDict(all=False)) # selection effects (none unless given)
+    selector = kwargs.get('selector', 'andata')             # 'andata' or 'lookup' selection
+    loc      = kwargs.get('andata_loc', network.loc)        # weights file
+    pyhalo   = kwargs.get('pyhalo', True)                   # pyhalo subhalos
+    
+    #> andata selection
+    sel_on = selDict['res']['on'] or selDict['qcs']['on']
+    if sel_on and selector == 'andata': return andata_select(numGals, ranges, **kwargs)
+    
+    #> galaxy arrays (look-up selection in the prior draws)
+    G = galaxy_arrays(numGals, ranges, **kwargs)
+    
+    #> einstein radii of the subhalo cones (look-up, else andata)
+    ER   = G['_ER']
+    subh = pyhalo and len(G.get('subh', [])) > 0
+    if subh and not np.all(np.isfinite(ER)): ER = andata_values(G, loc)[0]
+    
+    return galaxy_dicts(G, range(numGals), ER, **kwargs)
 
 
 #> redshifts + halo masses of n candidates, each kept w/ probability E/E_max of the andata envelope
@@ -758,11 +799,10 @@ def envelope_draws(n, zin, env, **kwargs):
     return z, logM, E
 
 
-#> galaxies drawn from the priors, selected by andata
-def andata_bprofiles(numGals, ranges=None, **kwargs):
+#> galaxies drawn from the priors, selected by andata (candidates as arrays, dicts for the accepted only)
+def andata_select(numGals, ranges=None, **kwargs):
     
     #> modules
-    import profiles
     import newtlens
     import modules.error as error
     import modules.andata.network as network
@@ -776,10 +816,9 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
     loc       = kwargs.get('andata_loc', network.loc)                                # weights file
     maxTries  = kwargs.get('maxTries', 10000)                                        # rejection rounds
     max_cands = kwargs.get('max_cands', 10_000)                                      # candidates per round
-    mdef      = kwargs.get('mdef', 'vir')                                            # halo mass definition
-    cosmo     = kwargs.get('cosmo', u.cosmo)                                         # cosmology
     aref_max  = kwargs.get('aref_max', None)                                         # global quad-area normalization [arcsec^2]
     env_on    = kwargs.get('andata_env', True)                                       # (zl, zs, log10 M_vir) quad-area envelope, if tabulated
+    pix_in    = kwargs.get('pix_arc', None)                                          # supplied pix/arcsec
     
     #> declarations
     res, qcs = selDict['res'], selDict['qcs']
@@ -794,9 +833,11 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
     zin   = None if redshifts is None else np.broadcast_to(np.array(redshifts, dtype=object).reshape(-1, 2), (numGals, 2))
     given = np.zeros(numGals, dtype=bool) if zin is None else ~np.all(zin == None, axis=1)
     
-    #> envelope (quad-area selection, table beside the weights)
-    env = None
-    if env_on and qcs['on']: env = network.envelope(loc, ER_max)
+    #> envelope: quad-area selection w/ prior halo masses + redshifts
+    pD      = kwargs.get('priorDict', getPriorDict())
+    drawn   = pD.get('nfw') and pD.get('hern') and (pD.get('red') or given.all())
+    env     = None
+    if env_on and qcs['on'] and drawn: env = network.envelope(loc, ER_max)
     use_env = env is not None
     
     #> global quad-area normalization (drawn redshifts)
@@ -816,25 +857,28 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
         if use_env and seed is not None: np.random.seed(np.random.SeedSequence([seed, r, 1]).generate_state(1)[0])
         if use_env: z, logM, E = envelope_draws(len(cand), z, env, **kwargs)
         
-        #> galaxies
-        kw    = kwargs | {'redshifts': z, 'log10_M_vir': logM, 'seed': s, 'selDict': getSelDict(all=False), 'pyhalo': False}
-        bp    = np.empty(len(cand), dtype=object)
-        bp[:] = bprofiles(len(cand), ranges, **kw)
+        #> galaxy arrays
+        kw = kwargs | {'redshifts': z, 'log10_M_vir': logM, 'seed': s, 'selDict': getSelDict(all=False)}
+        if pix_in is not None: kw['pix_arc'] = np.asarray(pix_in)[cand]
+        G  = galaxy_arrays(len(cand), ranges, **kw)
+        
+        #> envelope halo masses kept by every candidate
+        kept = not use_env or np.allclose(G['nfw'][0]['logmass'], logM)
+        if not kept: error.phrase('andata envelope: the galaxies did not keep the drawn halo masses (run w/ andata_env=False)')
         
         #> einstein radii + quad areas
-        ER, A_q = network.lens_values(list(bp), loc)
-        zl      = np.array([b['zl'] for b in bp])
-        zs      = np.array([b['zs'] for b in bp])
+        ER, A_q = andata_values(G, loc)
+        zl, zs  = G['zl'], G['zs']
         
         #> selection (per-bin normalization for supplied redshifts, global for drawn ones)
-        acc = np.ones(len(bp), dtype=bool)
+        acc = np.ones(len(cand), dtype=bool)
         if res['on']: acc &= (ER >= res.get('ER_resolution', 0.15)) & (ER < ER_max)
         if qcs['on']:
             A_ref  = np.where(given[cand], network.aref(zl, zs, loc, ER_max), aref_max) # arcsec^2
             if use_env: A_ref = E
             p      = A_q/A_ref
             nclip += int(np.sum(acc & (p > 1)))
-            acc   &= np.random.random(len(bp)) < p
+            acc   &= np.random.random(len(cand)) < p
         
         #> first accepted candidate of each galaxy
         A    = acc.reshape(len(pending), K)
@@ -845,12 +889,10 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
         if r == maxTries - 1: nfail = int(np.sum(~has))
         if nfail: has[:] = True
         
-        #> accepted galaxies: pixel scale + subhalos
+        #> accepted galaxies: dicts (+ subhalos), pixel scale
         pa = newtlens.pixel_scale(ER, nph, rpix) # pix/arcsec
-        for i, c in zip(pending[has], take[has]):
-            b = bp[c]
+        for i, c, b in zip(pending[has], take[has], galaxy_dicts(G, take[has], ER, **kwargs)):
             if np.isfinite(pa[c]): b['pix_arc'] = pa[c]
-            for prof in b.get('subh', []): profiles.subh_params(prof, {'ER': ER[c]}, b, mdef, cosmo)
             gals[i] = b
         
         #> still pending
