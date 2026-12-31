@@ -684,7 +684,7 @@ def ray_caustics(bprof, **kwargs):
     nPts  = kwargs.get('m', 200)          # coarse radii per ray
     iters = kwargs.get('iters', 8)        # regula falsi iterations
     rmin  = kwargs.get('rmin', 1e-6)      # innermost radius [arcsec]
-    rmax  = kwargs.get('rmax', 15.0)      # outermost radius [arcsec]
+    rmax  = kwargs.get('rmax', 60.0)      # outermost radius [arcsec]
     
     #> compiled lens
     lens = profiles.compile_lens(bprof)
@@ -806,6 +806,12 @@ def ER_bprof(bprof, **kwargs):
     ER = ER_TCC(xc, yc, lamt) # arcsec
     
     return ER
+
+#> pixel scale [pix/arcsec] that puts the ER at r_pix_percentage of nph
+def pixel_scale(ER, nph=50, r_pix_percentage=0.5):
+    return np.divide(nph*r_pix_percentage, ER,
+                     out=np.full_like(ER,np.nan),
+                     where=ER > 0)
 
 """ #> MAIN ==========================
 ================================== """

@@ -51,20 +51,25 @@ PRIORS = {'priorDict':     params.getPriorDict(nfw=True, hern=True, red=True, oh
 PHYS = ['zl', 'zs', 'logmvir', 'c', 'logmstar', 're', 'q_nfw', 'q_hern', 't_nfw', 'ex', 't_ex', 'a1', 'a3', 'a4', 'offset']
 
 #> declarations
-eval_dir = './modules/andata/eval_set/'   # accuracy-test chunks
+eval_dir = './modules/andata/eval_set/'   # accuracy-test chunks (broadened priors)
 ER_res   = 0.15                           # resolution cut [arcsec]
+ER_max   = 2.5                            # galaxy-scale cut [arcsec]
 
 
 """ #> ACCURACY ======================
 ================================== """
 
 #> errors of the network on new galaxies from the broadened priors (ER >= ER_res, A_q/ER^2 >= 0.01)
-def accuracy(nchunk=2, nper=10_000, workers=None, loc=network.loc):
+def accuracy(nchunk=2, nper=10_000, workers=None, loc=network.loc, prior=True):
     
-    #> new galaxies (seeds after the training set)
-    with ProcessPoolExecutor(workers or os.cpu_count()) as pool:
-        list(pool.map(train.run_chunk, range(9000, 9000 + nchunk), [nper]*nchunk, [eval_dir]*nchunk))
-    d, X, _ = train.load_set(eval_dir)
+    #> held-out opus-prior chunks (train.py --prior)
+    if prior: d, X, _ = train.load_set(train.prior_dir, pattern='test_*.parquet')
+    
+    #> new galaxies from the broadened priors (seeds after the training set)
+    else:
+        with ProcessPoolExecutor(workers or os.cpu_count()) as pool:
+            list(pool.map(train.run_chunk, range(9000, 9000 + nchunk), [nper]*nchunk, [eval_dir]*nchunk))
+        d, X, _ = train.load_set(eval_dir)
     
     #> predictions
     ER, A_q = network.predict(X, loc)
@@ -108,7 +113,7 @@ def pop_chunk(seed, n=5000):
     return network.features(bp), physical(bp), pd.DataFrame([train.measures(b) for b in bp])
 
 
-#> selected population (weight A_q, ER >= ER_res): network vs exact ray areas
+#> selected population (weight A_q, ER_res <= ER < ER_max): network vs exact ray areas
 def population(npop=50_000, workers=None, loc=network.loc):
     
     #> galaxies from the opus priors
@@ -120,8 +125,8 @@ def population(npop=50_000, workers=None, loc=network.loc):
     
     #> selection weights
     ER, A_q = network.predict(X, loc)
-    we = np.where(res['lens'] & (res['ER'] >= ER_res), res['A_q'], 0.0)
-    wn = np.where(ER >= ER_res, A_q, 0.0)
+    we = np.where(res['lens'] & (res['ER'] >= ER_res) & (res['ER'] < ER_max), res['A_q'], 0.0)
+    wn = np.where((ER >= ER_res) & (ER < ER_max), A_q, 0.0)
     
     #> summary
     neff = we.sum()**2/np.sum(we**2)
@@ -177,9 +182,10 @@ def function(**kwargs):
     npop    = kwargs.get('npop', 50_000)       # galaxies from the opus priors (population)
     workers = kwargs.get('workers', None)      # number of processes
     loc     = kwargs.get('loc', network.loc)   # weights file
+    prior   = kwargs.get('prior', True)        # accuracy on the held-out opus-prior chunks
     
     #> tests
-    accuracy(nacc, workers=workers, loc=loc)
+    accuracy(nacc, workers=workers, loc=loc, prior=prior)
     X, _, _ = population(npop, workers, loc)
     timing(X, loc)
     
@@ -200,12 +206,13 @@ if __name__ == '__main__':
     parser.add_argument('--nacc', type=int, default=2)
     parser.add_argument('--npop', type=int, default=50_000)
     parser.add_argument('--workers', type=int, default=None)
-    parser.add_argument('--weights', type=str, default='andata')   # weights file name
+    parser.add_argument('--weights', type=str, default='andata_6x256_prior')   # weights file name
+    parser.add_argument('--broad', action='store_true')                         # accuracy on new broadened-prior galaxies
     args = parser.parse_args()
 
     #> running
     function(nacc=args.nacc, npop=args.npop, workers=args.workers,
-             loc=os.path.join(os.path.dirname(network.loc), args.weights + '.npz'))
+             loc=os.path.join(os.path.dirname(network.loc), args.weights + '.npz'), prior=not args.broad)
 
     # end
 # thank

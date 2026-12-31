@@ -1,0 +1,96 @@
+/users/9/mill9614/Opus/./metrics/param_correl.py:545: SyntaxWarning: invalid escape sequence '\d'
+  files = sorted(files, key=lambda x: int(re.findall("(?<=)\d+", x)[0]))
+/users/9/mill9614/Opus/./metrics/param_correl.py:669: SyntaxWarning: invalid escape sequence '\d'
+  files = sorted(files, key=lambda x: int(re.findall("(?<=)\d+", x)[0]))
+> param_correl.py
+False
+> Generating both_axisrat
+> The mean vector is:
+ [0.665]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating both_axisrat
+> The mean vector is:
+ [0.695]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating both_axisrat
+> The mean vector is:
+ [0.725]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating both_axisrat
+> The mean vector is:
+ [0.755]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating both_axisrat
+> The mean vector is:
+ [0.785]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating both_axisrat
+> The mean vector is:
+ [0.815]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating both_axisrat
+> The mean vector is:
+ [0.845]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating both_axisrat
+> The mean vector is:
+ [0.875]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating both_axisrat
+> The mean vector is:
+ [0.905]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating both_axisrat
+> The mean vector is:
+ [0.935]
+> The covariance matrix is:
+ [[3.e-52]]
+> The standard deviation vector is:
+ [1.73205081e-26]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!

@@ -1,0 +1,96 @@
+/users/9/mill9614/Opus/./metrics/param_correl.py:545: SyntaxWarning: invalid escape sequence '\d'
+  files = sorted(files, key=lambda x: int(re.findall("(?<=)\d+", x)[0]))
+/users/9/mill9614/Opus/./metrics/param_correl.py:669: SyntaxWarning: invalid escape sequence '\d'
+  files = sorted(files, key=lambda x: int(re.findall("(?<=)\d+", x)[0]))
+> param_correl.py
+False
+> Generating nfw_theta
+> The mean vector is:
+ [4.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating nfw_theta
+> The mean vector is:
+ [13.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating nfw_theta
+> The mean vector is:
+ [22.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating nfw_theta
+> The mean vector is:
+ [31.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating nfw_theta
+> The mean vector is:
+ [40.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating nfw_theta
+> The mean vector is:
+ [49.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating nfw_theta
+> The mean vector is:
+ [58.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating nfw_theta
+> The mean vector is:
+ [67.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating nfw_theta
+> The mean vector is:
+ [76.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating nfw_theta
+> The mean vector is:
+ [85.5]
+> The covariance matrix is:
+ [[9.e-50]]
+> The standard deviation vector is:
+ [3.e-25]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!

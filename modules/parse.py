@@ -228,7 +228,7 @@ def stack(out, **kwargs):
             'gal':    np.concatenate([np.full(len(g['nims']), i) for i, g in enumerate(gals)])} # (N,) index into bprofiles
     
     #> optionals
-    optional = ['obs', 'scprox', 'order_comp', 'order_match', 'ER', 'ER_slope', 'caus_area', 'config']
+    optional = ['obs', 'scprox', 'order_comp', 'order_match', 'ER', 'ER_slope', 'caus_area', 'config', 'm_src', 'detected']
     for key in optional: 
         if all(key in g for g in gals): 
             data[key] = np.concatenate([g[key] for g in gals]) # (N, numObs)

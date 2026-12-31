@@ -1,0 +1,7 @@
+> generate.py
+{'nfw': True, 'hern': True, 'mult': [], 'ex': False}
+Traceback (most recent call last):
+  File "/users/9/mill9614/Opus/generate.py", line 501, in <module>
+    images, sources = genQuadPop(lenses, zs, pix_arc=pix_arc, verbose=False, observables=observables, jims=5)
+                                                                                         ^^^^^^^^^^^
+NameError: name 'observables' is not defined

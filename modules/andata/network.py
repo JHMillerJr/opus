@@ -45,7 +45,7 @@ FEATURES = ['log10_n_nfw',  # log10 nfw norm
 #> declarations
 EPS    = 1e-4                             # floor of A_q/ER^2
 ER_MIN = 0.03                             # smallest training ER [arcsec]
-loc    = './modules/andata/andata.npz'    # trained weights
+loc    = './modules/andata/andata_6x256_prior_old.npz'    # trained weights
 
 
 """ #> INPUTS ========================
@@ -214,18 +214,24 @@ def lens_values(bprofs, loc=loc):
     return ER, A_q
 
 
-#> largest quad areas of the training galaxies in (zl, zs) bins
+#> largest quad areas of the training galaxies in (zl, zs) bins, for each einstein-radius cut
 @lru_cache(maxsize=None)
 def aref_table(loc=loc):
     import pandas as pd
     return pd.read_csv(loc.replace('.npz', '_aref.csv'))
 
 
+#> table rows of the smallest tabulated cut >= ER_max
+def aref_rows(ER_max=np.inf, loc=loc):
+    d = aref_table(loc)
+    return d[d['ER_max'] == d['ER_max'][d['ER_max'] >= ER_max].min()]
+
+
 #> quad-area normalization at each galaxy's (zl, zs) [arcsec^2]
-def aref(zl, zs, loc=loc):
+def aref(zl, zs, loc=loc, ER_max=np.inf):
     
     #> table bins
-    d   = aref_table(loc)
+    d   = aref_rows(ER_max, loc)
     zle = np.unique(d['zl_lo'])
     zse = np.unique(d['zs_lo'])
     A   = d['A_q_max'].to_numpy().reshape(len(zle), len(zse)) # arcsec^2

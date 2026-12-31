@@ -1,7 +1,8 @@
 #> name: train.py
 #> author: John Miller Jr
-#> descrp: trains andata: a training set of galaxies from broadened priors, their einstein radii + caustic areas
-#>         along rays, then the network (pytorch), continued from its saved weights unless new
+#> descrp: trains andata: a training set of galaxies from broadened priors (or the opus priors), their einstein radii
+#>         + caustic areas along rays, then the network (pytorch), continued from its saved weights unless new,
+#>         and the quad-area normalization table of the selection
 
 """ #> IMPORTS =======================
 ================================== """
@@ -24,7 +25,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 import params
 import profiles
 import newtlens
-import priors
+import modules.priors as priors
 import cosmology
 import network
 from modules.units import u; u = u()
@@ -47,8 +48,10 @@ RANGES = {'zl':      (0.01, 2.0),     # lens redshift
           'a4':      (-0.1, 0.1)}     # m=4 amplitude
 
 #> declarations
-set_dir = './modules/andata/train_set/'           # training set chunks
-INPUTS  = ['in_' + f for f in network.FEATURES]   # input columns of the chunks
+set_dir   = './modules/andata/train_set/'           # training set chunks (broadened priors)
+prior_dir = './modules/andata/prior_set/'           # training set chunks (opus priors)
+INPUTS    = ['in_' + f for f in network.FEATURES]   # input columns of the chunks
+ER_CUTS   = [2.5, np.inf]                           # einstein-radius cuts of the normalization table [arcsec]
 
 
 """ #> DRAWS PRIORS ==================
@@ -206,17 +209,47 @@ def run_chunk(k, n=10_000, out=set_dir):
     return k, time.time() - srt
 
 
+#> one chunk of galaxies from the opus priors (odd chunks: qso source redshifts) --> parquet
+def run_prior_chunk(k, n=10_000, out=prior_dir, test=False):
+    
+    #> modules
+    import evaluate
+    
+    #> skipping finished chunks (test chunks: other seeds)
+    os.makedirs(out, exist_ok=True)
+    f = os.path.join(out, f'{"test" if test else "chunk"}_{k:04d}.parquet')
+    if os.path.exists(f): return k, 0.0
+    
+    #> galaxies, inputs, measures
+    srt = time.time()
+    red = {'red_func': 'qso'} if k % 2 else {}
+    bp  = params.bprofiles(n, evaluate.RANGES, seed=(30_000 if test else 20_000) + k, **(evaluate.PRIORS | red))
+    d   = pd.DataFrame({'zl':      [b['zl'] for b in bp],
+                        'zs':      [b['zs'] for b in bp],
+                        'logmvir': [b['nfw'][0]['logmass'] for b in bp]})
+    X   = pd.DataFrame(network.features(bp), columns=INPUTS)
+    Y   = pd.DataFrame([measures(b) for b in bp])
+    
+    #> saving
+    pd.concat([d, X, Y], axis=1).to_parquet(f + '.tmp')
+    os.replace(f + '.tmp', f)
+    
+    return k, time.time() - srt
+
+
 #> training set, chunks of n galaxies on a process pool
-def make_set(nchunk, n=10_000, workers=None, out=set_dir):
+def make_set(nchunk, n=10_000, workers=None, out=set_dir, prior=False, test=False):
     
     #> declarations
     if workers is None: workers = os.cpu_count() - 2
     print(f'> training set: {nchunk} chunks x {n} galaxies, {workers} workers --> {out}', flush=True)
     
     #> running
-    srt = time.time()
+    srt  = time.time()
+    run  = run_prior_chunk if prior else run_chunk
+    args = [range(nchunk), [n]*nchunk, [out]*nchunk] + ([[test]*nchunk] if prior else [])
     with ProcessPoolExecutor(workers) as pool:
-        for k, dt in pool.map(run_chunk, range(nchunk), [n]*nchunk, [out]*nchunk):
+        for k, dt in pool.map(run, *args):
             print(f'>   chunk {k} ({dt:.0f} s), {(time.time() - srt)/60:.1f} min', flush=True)
     
     return out
@@ -226,10 +259,10 @@ def make_set(nchunk, n=10_000, workers=None, out=set_dir):
 ================================== """
 
 #> training set: strong lenses w/ one tangential crossing per ray, inputs + targets
-def load_set(out=set_dir, er_min=0.03):
+def load_set(out=set_dir, er_min=0.03, pattern='chunk_*.parquet'):
     
     #> chunks
-    files = sorted(glob.glob(os.path.join(out, 'chunk_*.parquet')))
+    files = sorted(glob.glob(os.path.join(out, pattern)))
     d     = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
     d.loc[~d['radial'], 'A_q'] = 0.0
     mask  = d['lens'] & ~d['multi'] & (d['ER'] > er_min) & np.isfinite(d['A_q'])
@@ -259,9 +292,13 @@ def fit(X, Y, **kwargs):
     seed     = kwargs.get('seed', 0)                  # random seed
     init     = kwargs.get('init', None)               # weights file to continue from
     
+    #> device
+    dev = 'cuda' if torch.cuda.is_available() else 'cpu'
+    print(f'>   device: {dev}', flush=True)
+    
     #> validation split + scalings
     torch.manual_seed(seed)
-    t     = lambda a: torch.tensor(a, dtype=torch.float32)
+    t     = lambda a: torch.tensor(a, dtype=torch.float32, device=dev)
     val   = np.random.default_rng(seed).random(len(X)) < frac_val
     scale = {'xm':       X[~val].mean(0),
              'xs':       X[~val].std(0),
@@ -293,6 +330,9 @@ def fit(X, Y, **kwargs):
                   'xmax': np.maximum(scale['xmax'], w['xmax']),
                   'act':  np.array(act)}
     
+    #> network on the device
+    model = model.to(dev)
+    
     #> scaled sets
     Xt = t((X[~val] - scale['xm'])/scale['xs']) # training
     Yt = t((Y[~val] - scale['ym'])/scale['ys'])
@@ -316,7 +356,7 @@ def fit(X, Y, **kwargs):
         
         #> one pass over shuffled batches
         model.train()
-        for idx in torch.randperm(len(Xt)).split(batch):
+        for idx in torch.randperm(len(Xt), device=dev).split(batch):
             opt.zero_grad()
             l = loss(model(Xt[idx]), Yt[idx])
             l.backward()
@@ -340,6 +380,56 @@ def fit(X, Y, **kwargs):
     return model, scale
 
 
+""" #> NORMALIZATION =================
+================================== """
+
+#> largest quad areas in (zl, zs) bins for each einstein-radius cut (exact + network values), bins raised to their
+#  neighbours, empty bins = largest of the cut --> csv beside the weights
+def aref_table(out=prior_dir, loc=network.loc, dzl=0.05, dzs=0.1):
+    
+    #> modules
+    from scipy.ndimage import maximum_filter
+    
+    #> chunks (training + test)
+    files = sorted(glob.glob(os.path.join(out, 'chunk_*.parquet')) + glob.glob(os.path.join(out, 'test_*.parquet')))
+    cols  = ['zl', 'zs', 'lens', 'radial', 'ER', 'A_q'] + INPUTS
+    
+    #> bins
+    zle = np.arange(0, 2.5 + dzl, dzl)
+    zse = np.arange(0, 7.0 + dzs, dzs)
+    A   = np.zeros((len(ER_CUTS), len(zle), len(zse)))
+    N   = np.zeros((len(zle), len(zse)))
+    
+    #> each chunk
+    for f in files:
+        d     = pd.read_parquet(f, columns=cols)
+        ER, Q = network.predict(d[INPUTS].to_numpy(), loc)
+        Q_ex  = np.where(d['lens'] & d['radial'] & np.isfinite(d['A_q']), d['A_q'], 0.0)
+        i     = np.clip(np.searchsorted(zle, d['zl'], side='right') - 1, 0, len(zle) - 1)
+        j     = np.clip(np.searchsorted(zse, d['zs'], side='right') - 1, 0, len(zse) - 1)
+        np.add.at(N, (i, j), 1)
+        for c, cut in enumerate(ER_CUTS):
+            v = np.maximum(np.where(ER < cut, Q, 0.0), np.where(d['ER'] < cut, Q_ex, 0.0))
+            np.maximum.at(A[c], (i, j), v)
+    
+    #> neighbours + empty bins
+    rows = []
+    for c, cut in enumerate(ER_CUTS):
+        Ac = np.where(N > 0, maximum_filter(A[c], size=3, mode='nearest'), A[c].max())
+        rows.append(pd.DataFrame({'ER_max':  cut,
+                                  'zl_lo':   np.repeat(zle, len(zse)),
+                                  'zs_lo':   np.tile(zse, len(zle)),
+                                  'A_q_max': Ac.ravel()}))
+    
+    #> saving
+    f = loc.replace('.npz', '_aref.csv')
+    pd.concat(rows, ignore_index=True).to_csv(f, index=False)
+    network.aref_table.cache_clear()
+    print(f'> quad-area normalization: largest {[round(A[c].max(), 3) for c in range(len(ER_CUTS))]} arcsec^2 for ER < {ER_CUTS} --> {f}', flush=True)
+    
+    return f
+
+
 """ #> FUNCTION ======================
 ================================== """
 
@@ -350,15 +440,22 @@ def function(**kwargs):
     nchunk  = kwargs.get('nchunk', 100)              # chunks of the training set
     nper    = kwargs.get('nper', 10_000)            # galaxies per chunk
     workers = kwargs.get('workers', None)           # number of processes
-    out     = kwargs.get('out', set_dir)            # training set folder
+    prior   = kwargs.get('prior', False)            # training set from the opus priors
+    ntest   = kwargs.get('ntest', 2)                # held-out test chunks (opus priors)
+    out     = kwargs.get('out', prior_dir if prior else set_dir) # training set folder
     loc     = kwargs.get('loc', network.loc)        # weights file
     new     = kwargs.get('new', False)              # new weights instead of continuing
     
     #> new weights never overwrite a weights file
     if new and os.path.exists(loc): raise FileExistsError(f'{loc} exists: give the new weights another name (--weights)')
     
-    #> training set
-    if not kwargs.get('fit_only', False): make_set(nchunk, nper, workers, out)
+    #> normalization table only
+    if kwargs.get('aref_only', False): return aref_table(out, loc)
+    
+    #> training set (+ test chunks)
+    if not kwargs.get('fit_only', False):
+        make_set(nchunk, nper, workers, out, prior)
+        if prior and ntest: make_set(ntest, nper, workers, out, prior, test=True)
     if kwargs.get('set_only', False): return None
     
     #> training: continued from the weights file if it exists, unless new
@@ -369,6 +466,9 @@ def function(**kwargs):
     
     #> saving
     print(f'> saved {network.save(model, scale, loc)}')
+    
+    #> normalization table
+    if prior: aref_table(out, loc)
     
     return model
 
@@ -384,6 +484,7 @@ if __name__ == '__main__':
     #>   python modules/andata/train.py --nchunk 1      # 10,000 galaxies, new andata.npz
     #>   python modules/andata/evaluate.py
     #>   python modules/andata/train.py --nchunk 10     # adds chunks 1-9, continues andata.npz
+    #>   python modules/andata/train.py --prior --nchunk 500 --workers 8 --weights andata_6x256_prior # opus priors
 
     #> name
     print('> '+os.path.basename(__file__),'\n')
@@ -400,12 +501,16 @@ if __name__ == '__main__':
     parser.add_argument('--fit-only', action='store_true')                  # trains on the existing set
     parser.add_argument('--weights', type=str, default='andata')            # weights file name
     parser.add_argument('--new', action='store_true')                       # new weights (under a new --weights name)
+    parser.add_argument('--prior', action='store_true')                     # training set from the opus priors
+    parser.add_argument('--ntest', type=int, default=2)                     # held-out test chunks (opus priors)
+    parser.add_argument('--aref-only', action='store_true')                 # normalization table only
     args = parser.parse_args()
 
     #> running
     function(nchunk=args.nchunk, nper=args.nper, workers=args.workers, epochs=args.epochs, set_only=args.set_only,
              fit_only=args.fit_only, hidden=tuple(int(h) for h in args.hidden.split(',')),
-             loc=os.path.join(os.path.dirname(network.loc), args.weights + '.npz'), new=args.new, act=args.act)
+             loc=os.path.join(os.path.dirname(network.loc), args.weights + '.npz'), new=args.new, act=args.act,
+             prior=args.prior, ntest=args.ntest, aref_only=args.aref_only)
 
     # end
 # thank

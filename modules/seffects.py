@@ -51,8 +51,8 @@ def magnification(im_mags):
 def batch(inFile):
     
     #> imports
-    import modules.configuration as configuration
-    import modules.geometry as geometry
+    import modules.astrometry.configuration as configuration
+    import modules.astrometry.geometry as geometry
         
     #> getting configurations
     df = configuration.config(inFile, verbose=True)

@@ -1,0 +1,96 @@
+/users/9/mill9614/Opus/./metrics/param_correl.py:545: SyntaxWarning: invalid escape sequence '\d'
+  files = sorted(files, key=lambda x: int(re.findall("(?<=)\d+", x)[0]))
+/users/9/mill9614/Opus/./metrics/param_correl.py:669: SyntaxWarning: invalid escape sequence '\d'
+  files = sorted(files, key=lambda x: int(re.findall("(?<=)\d+", x)[0]))
+> param_correl.py
+False
+> Generating m1_norm
+> The mean vector is:
+ [0.0025]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating m1_norm
+> The mean vector is:
+ [0.0075]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating m1_norm
+> The mean vector is:
+ [0.0125]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating m1_norm
+> The mean vector is:
+ [0.0175]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating m1_norm
+> The mean vector is:
+ [0.0225]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating m1_norm
+> The mean vector is:
+ [0.0275]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating m1_norm
+> The mean vector is:
+ [0.0325]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating m1_norm
+> The mean vector is:
+ [0.0375]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating m1_norm
+> The mean vector is:
+ [0.0425]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!
+> Generating m1_norm
+> The mean vector is:
+ [0.0475]
+> The covariance matrix is:
+ [[5.e-53]]
+> The standard deviation vector is:
+ [7.07106781e-27]
+Warning: Method might fail as covariance matrix is singular!
+Warning: Method may fail as covariance matrix is close to singular!

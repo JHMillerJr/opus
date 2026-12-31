@@ -224,9 +224,9 @@ GL_X, GL_W = np.polynomial.legendre.leggauss(48)
 #> comoving distance [Mpc] at each redshift
 def comoving_fast(z, cosmo=u.cosmo):
     z  = np.atleast_1d(np.asarray(z, dtype=float))
-    zz = 0.5*z[:,None]*(GL_X[None,:] + 1)
+    zz = 0.5 * z[:,None] * (GL_X[None,:] + 1)
     iE = 1 / np.sqrt(cosmo['omega_m_0']*(1 + zz)**3 + cosmo['omega_lam_0'])
-    return (u.c_km/cosmo['h0']) * 0.5*z * (iE*GL_W).sum(axis=1) # Mpc
+    return (u.c_km/cosmo['h0']) * 0.5 * z * (iE*GL_W).sum(axis=1) # Mpc
 
 
 #> angular diameter distance [Mpc] between z1 and z2 (arrays)
@@ -236,9 +236,27 @@ def angDist_fast(z1, z2, cosmo=u.cosmo):
 
 #> critical surface density [solMass/kpc^2] (arrays)
 def sigmaCrit_fast(zd, zs, cosmo=u.cosmo):
-    Dd, Ds, Dds = angDist_fast(0*np.asarray(zd), zd, cosmo), angDist_fast(0*np.asarray(zs), zs, cosmo), angDist_fast(zd, zs, cosmo)
-    kC  = ( u.c_cm**2 * Ds ) / ( 4*np.pi*u.G * Dds * Dd * u.cm_mpc ) # g/cm^2
+    
+    #> angular diameter distances
+    Dd  = angDist_fast(0*np.asarray(zd), zd, cosmo) # Mpc
+    Ds  = angDist_fast(0*np.asarray(zs), zs, cosmo) # Mpc
+    Dds = angDist_fast(zd, zs, cosmo)               # Mpc
+    
+    #> sigma crit
+    kC  = ( u.c_cm**2 * Ds ) / ( 4*np.pi*u.G * Dds * Dd * u.cm_mpc )  # g/cm^2
     return kC / u.solMass * u.cm_kpc**2                               # solMass/kpc^2
+
+
+#> distance modulus at each redshift
+def distMod(z, cosmo=u.cosmo):
+    DL = (1 + np.asarray(z, dtype=float)) * comoving_fast(z, cosmo) # Mpc
+    return (5 * np.log10(DL)) + 25                                  # mag [+25 is from Mpc]
+
+
+#> comoving volume per redshift per steradian
+def dVdz_fast(z, cosmo=u.cosmo):
+    E = np.sqrt(cosmo['omega_m_0']*(1 + z)**3 + cosmo['omega_lam_0'])
+    return comoving_fast(z, cosmo)**2 * (u.c_km/cosmo['h0']) / E # Mpc^3 sr^-1
 
 
 """ #> CONVERSIONS ===================

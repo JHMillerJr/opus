@@ -246,9 +246,10 @@ def getSelDict(res=True, qcs=True, **kwargs):
     #> kwargs
     all_          = kwargs.get('all', None)            # sets every selection effect
     ER_resolution = kwargs.get('ER_resolution', 0.15)  # min einstein radius [arcsec]
+    ER_max        = kwargs.get('ER_max', 2.5)          # max einstein radius [arcsec]
     
     #> selection effects
-    selDict = {'res' : {'on': res,  'ER_resolution': ER_resolution}, # resolution: ER >= ER_resolution & finite
+    selDict = {'res' : {'on': res,  'ER_resolution': ER_resolution, 'ER_max': ER_max}, # einstein radius: ER_resolution <= ER < ER_max & finite
                'qcs':  {'on': qcs}}                                  # quad cross section: random < q_area/q_area_max
     
     #> setting all
@@ -499,7 +500,7 @@ def prior_inputs(ranges, varied_params, samples, priorDict, inds):
 def sample_from_priors(numGals, ranges, varied_params, draws, **kwargs):
     
     #> modules
-    import priors
+    import modules.priors as priors
     
     #> kwargs
     priorDict = kwargs.get('priorDict') # which priors are on
@@ -631,7 +632,7 @@ def bprofiles(numGals, ranges=None, **kwargs):
         draws = {'samples': samples,    # (d, numGals), edited in place by redraw
                  'draw':    draw,       # sampler of every varied param
                  'lb':      lb}         # lower bounds
-        df, redshifts, pix_arc = sample_from_priors(numGals, 
+        df, redshifts, pix_lut = sample_from_priors(numGals, 
                                                     ranges, 
                                                     varied_params, 
                                                     draws, 
@@ -641,6 +642,9 @@ def bprofiles(numGals, ranges=None, **kwargs):
                                                                  'oh25_nfw': q_nfw,
                                                                  'shear': shear,
                                                                  'theta_h': theta_h}))
+        
+        #> default pix_arc where there is no look-up ER
+        pix_arc = np.where(np.isnan(pix_lut), float(ranges['pix_arc']), pix_lut)
     
     #>>># CREATING BPROFS #<<<#
     
@@ -732,7 +736,7 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
     
     #> modules
     import profiles
-    import modules.lookup as lookup
+    import newtlens
     import modules.error as error
     import modules.andata.network as network
     
@@ -742,55 +746,76 @@ def andata_bprofiles(numGals, ranges=None, **kwargs):
     seed      = kwargs.get('seed', None)                                             # random seed
     nph       = kwargs.get('nph', 50)                                                # half pixel grid width
     rpix      = kwargs.get('r_pix_percentage', 0.5)                                  # ER fraction of nph
-    loc       = kwargs.get('andata_loc', './modules/andata/andata_6x256_prior.npz')  # weights file
-    maxTries  = kwargs.get('maxTries', 10_000)                                       # rejection rounds
+    loc       = kwargs.get('andata_loc', network.loc)                                # weights file
+    maxTries  = kwargs.get('maxTries', 10000)                                        # rejection rounds
+    max_cands = kwargs.get('max_cands', 10_000)                                      # candidates per round
     mdef      = kwargs.get('mdef', 'vir')                                            # halo mass definition
     cosmo     = kwargs.get('cosmo', u.cosmo)                                         # cosmology
+    aref_max  = kwargs.get('aref_max', None)                                         # global quad-area normalization [arcsec^2]
     
     #> declarations
     res, qcs = selDict['res'], selDict['qcs']
+    ER_max   = res.get('ER_max', 2.5) if res['on'] else np.inf
     gals     = np.empty(numGals, dtype=object)
     pending  = np.arange(numGals)
     nclip    = 0
     nfail    = 0
+    K        = 8
     
-    #> rejection rounds
+    #> supplied redshifts (kept for every candidate of their galaxy)
+    zin   = None if redshifts is None else np.broadcast_to(np.array(redshifts, dtype=object).reshape(-1, 2), (numGals, 2))
+    given = np.zeros(numGals, dtype=bool) if zin is None else ~np.all(zin == None, axis=1)
+    
+    #> global quad-area normalization (drawn redshifts)
+    if aref_max is None: aref_max = network.aref_rows(ER_max, loc)['A_q_max'].max() # arcsec^2
+    
+    #> rejection rounds (K candidates per pending galaxy)
     for r in range(maxTries):
         
-        #> drawing the pending galaxies (no lookup selection, supplied redshifts kept)
-        z     = None if redshifts is None else np.asarray(redshifts, dtype=object)[pending]
+        #> candidates of the pending galaxies (no lookup selection, supplied redshifts kept)
+        K     = int(min(K, max(1, max_cands // len(pending))))
+        cand  = np.repeat(pending, K)
+        z     = None if zin is None else zin[cand]
         s     = None if seed is None else int(np.random.SeedSequence([seed, r]).generate_state(1)[0])
         kw    = kwargs | {'redshifts': z, 'seed': s, 'selDict': getSelDict(all=False), 'pyhalo': False}
-        bp    = np.empty(len(pending), dtype=object)
-        bp[:] = bprofiles(len(pending), ranges, **kw)
+        bp    = np.empty(len(cand), dtype=object)
+        bp[:] = bprofiles(len(cand), ranges, **kw)
         
         #> einstein radii + quad areas
         ER, A_q = network.lens_values(list(bp), loc)
         zl      = np.array([b['zl'] for b in bp])
         zs      = np.array([b['zs'] for b in bp])
         
-        #> selection
+        #> selection (per-bin normalization for supplied redshifts, global for drawn ones)
         acc = np.ones(len(bp), dtype=bool)
-        if res['on']: acc &= ER >= res.get('ER_resolution', 0.15)
+        if res['on']: acc &= (ER >= res.get('ER_resolution', 0.15)) & (ER < ER_max)
         if qcs['on']:
-            p      = A_q/network.aref(zl, zs, loc)
+            A_ref  = np.where(given[cand], network.aref(zl, zs, loc, ER_max), aref_max) # arcsec^2
+            p      = A_q/A_ref
             nclip += int(np.sum(acc & (p > 1)))
             acc   &= np.random.random(len(bp)) < p
         
-        #> last round: the never accepted are kept
-        if r == maxTries - 1: nfail = int(np.sum(~acc))
-        if nfail: acc[:] = True
+        #> first accepted candidate of each galaxy
+        A    = acc.reshape(len(pending), K)
+        has  = A.any(axis=1)
+        take = np.arange(len(pending))*K + np.where(has, A.argmax(axis=1), K - 1)
+        
+        #> last round: the never accepted are kept (their last candidate)
+        if r == maxTries - 1: nfail = int(np.sum(~has))
+        if nfail: has[:] = True
         
         #> accepted galaxies: pixel scale + subhalos
-        pa = lookup.pixel_scale(ER, nph, rpix) # pix/arcsec
-        for i, b, e, pix in zip(pending[acc], bp[acc], ER[acc], pa[acc]):
-            if np.isfinite(pix): b['pix_arc'] = pix
-            for prof in b.get('subh', []): profiles.subh_params(prof, {'ER': e}, b, mdef, cosmo)
+        pa = newtlens.pixel_scale(ER, nph, rpix) # pix/arcsec
+        for i, c in zip(pending[has], take[has]):
+            b = bp[c]
+            if np.isfinite(pa[c]): b['pix_arc'] = pa[c]
+            for prof in b.get('subh', []): profiles.subh_params(prof, {'ER': ER[c]}, b, mdef, cosmo)
             gals[i] = b
         
         #> still pending
-        pending = pending[~acc]
+        pending = pending[~has]
         if not len(pending): break
+        K = 2*K
     
     #> warnings
     if nfail: error.highlight(f'Could not find accepted samples for {nfail} galaxies')

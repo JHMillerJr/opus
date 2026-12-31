@@ -1,6 +1,7 @@
 #!/bin/bash -l
 #SBATCH --job-name=newt_tables
 #SBATCH --array=0-1
+#SBATCH --output=out_files/slurm-%A_%a.out
 #SBATCH --time=08:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=128
@@ -10,7 +11,7 @@
 
 #> opus root (submit from opus/ or opus/batch_files/)
 cd "$SLURM_SUBMIT_DIR"
-[ -d priors ] || cd ..
+[ -d modules ] || cd ..
 
 #> environment
 module load python3
@@ -27,4 +28,4 @@ MDEFS=(vir 200c)
 MDEF=${MDEFS[$SLURM_ARRAY_TASK_ID]}
 
 #> tables
-python -u priors/genlookup_newt.py --mdef $MDEF --workers $SLURM_CPUS_PER_TASK
+python -u modules/look_up_tables/genlookup_newt.py --mdef $MDEF --workers $SLURM_CPUS_PER_TASK

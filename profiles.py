@@ -374,12 +374,13 @@ def mult_params(prof, df, host):
         prof['theta'] = th_st + prof.get('theta', 0.0)        # deg
         return prof
     
-    #> no lookup ER
-    if df is None and prof.get('slope', 2) != 2: 
+    #> no einstein radius
+    no_ER = df is None or not np.isfinite(df['ER'])
+    if no_ER and prof.get('slope', 2) != 2: 
         error.phrase('oh25 conversion with slope != 2 needs the lookup ER (priors on)')
     
     #> declarations
-    th_E  = df['ER'] if df is not None else 1.0               # arcsec
+    th_E  = 1.0 if no_ER else df['ER']                        # arcsec
     q     = host['axisrat'] if host is not None else 1.0
     
     #> converting
@@ -595,7 +596,7 @@ def subh_params(prof, df, ranges, mdef, cosmo):
     
     #> cone diameter: cone_opening_angle_arcsec if set, otherwise cone_opening_angle_ER * ER
     if coa_arcsec is None:
-        if ER is None: 
+        if ER is None or not np.isfinite(ER): 
             error.phrase('cone_opening_angle_ER needs the lookup ER (priors on), otherwise set cone_opening_angle_arcsec')
         prof['cone_opening_angle_arcsec'] = coa_ER * ER # arcsec
     

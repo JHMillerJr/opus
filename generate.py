@@ -19,7 +19,7 @@ sys.path.append(os.path.dirname(__file__))
 
 #> modules
 from modules.units import u; u=u()
-import modules.geometry as geometry
+import modules.astrometry.geometry as geometry
 import modules.error as error
 import modules.parse as parse
 
@@ -56,7 +56,9 @@ def getSaveDict(save_all=None, **kwargs):
                 'caus_area':   False,    # caustic areas: tangential, radial, naked cusp, quad [arcsec^2]
                 'tcaus':       False,    # tangential caustic polygon per galaxy [arcsec]
                 'config':      False,    # quad configuration: EC, F, CM, Cm (overlaps, e.g. F/CM), A = ambiguous, '' = not a quad
-                'redraws':     False}    # non-quad draws by number of images per galaxy
+                'redraws':     False,    # non-quad draws by number of images per galaxy
+                'm_src':       True,     # unlensed qso i-band magnitude
+                'detected':    True}     # third-brightest image above m_lim
     
     #> every option on (True) or off (False), otherwise the defaults above
     if save_all is not None: defaults = dict.fromkeys(defaults, bool(save_all))
@@ -190,7 +192,9 @@ def save(out, **kwargs):
             'caus_area':     'caus_area', # 
             'tcaus':             'tcaus', # 
             'config':           'config', # 
-            'redraws':         'redraws'} # 
+            'redraws':         'redraws', # 
+            'm_src':             'm_src', # 
+            'detected':       'detected'} # 
     
     #> saving arrays
     for skey, key in ends.items():
@@ -265,7 +269,7 @@ def quad_configs(images, quad, method='lpot'):
     #> modules
     import pandas as pd
     import order
-    import modules.configuration as configuration
+    import modules.astrometry.configuration as configuration
     
     #> declarations
     configs = np.full(len(images), '', dtype='<U16') # '' = not a quad
@@ -288,6 +292,17 @@ def quad_configs(images, quad, method='lpot'):
 """ #> NEWTON METHOD =================
 ================================== """
 
+#> per-galaxy keys of a galaxy output
+PER_GAL = ['tcaus', 'redraws', 'bprof']
+
+#> keeps sources idx of one galaxy output
+def keep_sources(o, idx):
+    kept = {}
+    for k, v in o.items():
+        kept[k] = v
+        if k not in PER_GAL: kept[k] = np.asarray(v)[idx]
+    return kept
+
 #> lenses numSource sources behind one galaxy (all vectorized, newton method)
 def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
 
@@ -295,6 +310,7 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
     import profiles
     import newtlens
     import order
+    import modules.priors as priors
     
     #> unpacking kwargs
     method      = kwargs.get('method', 'deflect')   # 'deflect' (morph order) or 'lpot' (fermat order + delays)
@@ -303,6 +319,9 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
     maxRedraw   = kwargs.get('maxRedraw', 10)       # redraw rounds for non-quads
     verbose     = kwargs.get('verbose', True)       # if wanting print statements
     order_comp  = kwargs.get('order_comp', False)   # compares morph vs fermat order of quads (lpot only)
+    qso         = kwargs.get('red_func') == 'qso'   # qso sources: magnitudes + detection
+    m_lim       = kwargs.get('m_lim', 24.9)         # survey i-band limit [mag]
+    cosmo       = kwargs.get('cosmo', u.cosmo)      # cosmology
     if rng is None: rng = np.random
     
     #> declarations
@@ -515,6 +534,13 @@ def genQuadNewt(bprof, numSource, nph=50, rng=None, **kwargs):
     if kwargs.get('config', False):
         out['config'] = quad_configs(out['images'], quad, method)
     
+    #> qso magnitudes + detection
+    if qso:
+        out['m_src']    = priors.draw_qso_mag(bprof['zs'], m_lim + priors.QSO_DEPTH, len(srcs), rng, cosmo) # mag
+        m_ims           = out['m_src'][:,None] - 2.5*np.log10(np.abs(out['mu']))                              # mag
+        out['detected'] = np.zeros(len(srcs), dtype=bool)
+        if quad.any(): out['detected'] = quad & (np.sort(m_ims, axis=1)[:,2] < m_lim)
+    
     return out
 
 """ #> GENERATE ======================
@@ -575,29 +601,40 @@ def gen(**kwargs):
     selDict     = kwargs.get('selDict', params.getSelDict(**kwargs)) # selection effects (res, qcs, ER_resolution, ...)
     selector    = kwargs.get('selector', 'andata')                   # 'andata' or 'lookup' selection
     
-    #> if only one redshift is supplied, tile
-    if redshifts is not None and np.ndim(redshifts) == 1: 
-        redshifts = np.tile(np.array(redshifts, dtype=object), (numGals, 1))
+    #> qso detection
+    qso       = kwargs.get('red_func') == 'qso'       # qso sources: magnitudes + detection
+    keep_all  = kwargs.get('keep_undetected', False)  # keeps undetected qso sources
+    maxRounds = kwargs.get('maxRounds', 100)          # galaxy rounds to reach the detected sources
+    verbose   = kwargs.get('verbose', True)           # print statements
     
     #> setting pix_arc
     if pix_arc is None:                        # autoscaled if drawing from priors
         pix_arc = paramRanges['pix_arc']       # if not supplied, revert to paramRanges default
     
+    #> draws n galaxies
+    dkw = dict(kwargs)
+    def draw_gals(n, s):
+        z = redshifts
+        if np.ndim(redshifts) == 1: z = np.tile(np.array(redshifts, dtype=object), (n, 1)) # same (zl, zs) for every galaxy
+        draw = params.andata_bprofiles
+        if selector == 'lookup': draw = params.bprofiles
+        return draw(**(dkw | {'numGals':   n,                   # number of galaxies
+                              'ranges':    paramRanges,         # galaxy params
+                              'pix_arc':   np.full(n, pix_arc), # pix/arcsec
+                              'redshifts': z,                   # (n, 2) or None
+                              'priorDict': priorDict,           # what to draw from priors
+                              'selDict':   selDict,             # selection effects
+                              'nph':       nph,                 # half pixel grid width (autoscaling)
+                              'seed':      s,                   # random seed
+                              'cosmo':     cosmo}))             # cosmology
+    
     #> galaxies (supplied, otherwise drawn)
     bprofiles = kwargs.get('bprofiles', None)
-    if bprofiles is None:
-        draw        = params.andata_bprofiles
-        if selector == 'lookup': draw = params.bprofiles
-        bprofiles   = draw(**(kwargs | {'numGals':   numGals,                   # number of galaxies
-                                        'ranges':    paramRanges,               # galaxy params
-                                        'pix_arc':   np.full(numGals, pix_arc), # pix/arcsec
-                                        'redshifts': redshifts,                 # (numGals, 2) or None
-                                        'priorDict': priorDict,                 # what to draw from priors
-                                        'selDict':   selDict,                   # selection effects
-                                        'nph':       nph,                       # half pixel grid width (autoscaling)
-                                        'seed':      seed,                      # random seed
-                                        'cosmo':     cosmo}))                   # cosmology
-    numGals = len(bprofiles) # number of galaxies (supplied or drawn)
+    discard   = qso and not keep_all                                     # only detected sources kept
+    topup     = discard and bprofiles is None and np.ndim(redshifts) < 2 # new galaxies drawn if short
+    if bprofiles is None: bprofiles = draw_gals(numGals, seed)
+    numGals = len(bprofiles)      # number of galaxies (supplied or drawn)
+    target  = numGals * numSource # sources wanted
     
     #> removing keys passed not in kwargs
     popKeys = ['numGals', 'numSource', 'nph', 'rng', 'bprofiles']
@@ -613,20 +650,46 @@ def gen(**kwargs):
             kwargs |= dic
 
     #> generating quads
-    #> combine and add bprof index
-    out = {}
-    for i, bprof in enumerate(bprofiles):
+    out   = {}
+    nkept = 0 # sources kept
+    nused = 0 # galaxies used
+    for r in range(maxRounds):
+        for bprof in bprofiles:
+            
+            #> generating
+            o = genQuadNewt(bprof=bprof,                     # all galaxy parameters
+                            numSource=numSource,             # number sources per galaxy
+                            nph=nph,                         # half pixel grid width
+                            rng=rng,                         # random generator
+                            **(kwargs | {'cosmo': cosmo}))   # everything else! yippee!
+            o     |= {'bprof': bprof}
+            nused += 1
+            
+            #> no caustic: undetected qso sources
+            if qso and 'detected' not in o:
+                o['m_src']    = np.full(numSource, np.nan)
+                o['detected'] = np.zeros(numSource, dtype=bool)
+            
+            #> detected sources only, up to the target
+            if discard:
+                o = keep_sources(o, np.flatnonzero(o['detected'])[:target - nkept])
+                if not len(o['nims']): continue
+            
+            #> saving to out
+            out   |= {parse.bnum(len(out), numGals): o}
+            nkept += len(o['nims'])
+            if nkept >= target: break
         
-        #> generating
-        o = genQuadNewt(bprof=bprof,         # all galaxy parameters
-                        numSource=numSource, # number sources per galaxy
-                        nph=nph,             # half pixel grid width
-                        rng=rng,             # random generator
-                        **kwargs)            # everything else! yippee!
-        
-        #> saving to out
-        o   |= {'bprof': bprof}
-        out |= {parse.bnum(i, numGals): o}
+        #> new galaxies from the detected rate
+        if nkept >= target or not topup: break
+        n = min(int(np.ceil((target - nkept) * nused / max(nkept, 1))), 10 * numGals)
+        s = None
+        if seed is not None: s = int(np.random.SeedSequence([seed, r + 1]).generate_state(1)[0])
+        bprofiles = draw_gals(n, s)
+    
+    #> prints + warnings
+    if discard and verbose: print(f'> {nkept} detected qso sources from {nused} galaxies')
+    if nkept < target: error.highlight(f'only {nkept} of {target} sources kept')
     
     #> one row per source (same format as the saved files), unless stack=False
     if kwargs.get('stack', True): out = parse.stack(out, paramRanges=paramRanges)
@@ -682,13 +745,14 @@ def join_batches(outs):
 def preload(**kwargs):
     
     #> modules
-    import priors
+    import modules.priors as priors
     import cosmology
-    import modules.lookup as lookup
+    import modules.look_up_tables.lookup as lookup
     
     #> look-up tables
-    loc = kwargs.get('lookup_loc', lookup.lookup_dir_newt(kwargs.get('mdef', 'vir')))
-    priors.fast_lookup_tables(loc, kwargs.get('max_er', 2.4))
+    if kwargs.get('selector', 'andata') == 'lookup':
+        loc = kwargs.get('lookup_loc', lookup.lookup_dir_newt(kwargs.get('mdef', 'vir')))
+        priors.fast_lookup_tables(loc, kwargs.get('max_er', 2.4))
     
     #> halo cdf table
     ccosmo = cosmology.colossus_cosmology(kwargs.get('cosmo', u.cosmo))
